@@ -17,7 +17,8 @@ class FoloStore {
 
   FoloStore._();
 
-  static const int pageSize = 50;
+  /// 单次请求的条数上限，服务端超过 100 会静默截断
+  static const int refreshLimit = 100;
 
   final AppDatabase _db = AppDatabase();
 
@@ -44,6 +45,11 @@ class FoloStore {
     final remote = await api.subscriptions();
     final counts = await api.unreadCounts();
 
+    // insertOrReplace 会把没写的列重置成默认值，先把已有的刷新时间取出来保留
+    final synced = {
+      for (final row in await _db.select(_db.subscriptions).get()) row.feedId: row.syncedAt,
+    };
+
     await _db.batch((batch) {
       for (final item in remote) {
         batch.insert(
@@ -57,6 +63,7 @@ class FoloStore {
             siteUrl: Value(item.feed.siteUrl),
             image: Value(item.feed.image),
             unread: Value(counts[item.feedId] ?? 0),
+            syncedAt: Value(synced[item.feedId] ?? 0),
           ),
           mode: InsertMode.insertOrReplace,
         );
@@ -74,6 +81,21 @@ class FoloStore {
   Future<int> totalUnread() async {
     final rows = await _db.select(_db.subscriptions).get();
     return rows.fold<int>(0, (sum, row) => sum + row.unread);
+  }
+
+  /// 只刷新未读数。云端聚合值里没有 0 未读的订阅，所以要按本地订阅逐个覆盖。
+  Future<void> syncUnreadCounts() async {
+    final counts = await FoloApi.instance.unreadCounts();
+    final rows = await _db.select(_db.subscriptions).get();
+    await _db.batch((batch) {
+      for (final row in rows) {
+        batch.update(
+          _db.subscriptions,
+          SubscriptionsCompanion(unread: Value(counts[row.feedId] ?? 0)),
+          where: (t) => t.feedId.equals(row.feedId),
+        );
+      }
+    });
   }
 
   /// 有星标条目的订阅 id
@@ -97,37 +119,33 @@ class FoloStore {
     return rows.map(_toEntry).toList();
   }
 
-  /// 本地最早一条的时间，作为下一页游标；本地为空时返回 null。
-  Future<DateTime?> oldestLocalPublishedAt({String? feedId, required int feedType}) async {
-    final query = _db.select(_db.entries);
-    if (feedId != null) query.where((t) => t.feedId.equals(feedId));
-    if (feedType == 0) query.where((t) => t.read.equals(false));
-    if (feedType == 2) query.where((t) => t.starred.equals(true));
-    query.orderBy([(t) => OrderingTerm(expression: t.publishedAt, mode: OrderingMode.asc)]);
-    query.limit(1);
-
-    final rows = await query.get();
-    if (rows.isEmpty) return null;
-    return DateTime.fromMillisecondsSinceEpoch(rows.first.publishedAt);
+  /// 刷新单个订阅：只拉最新一页，不翻页，也不删除本地旧条目。
+  Future<void> refreshFeed(String feedId) async {
+    final list = await FoloApi.instance.entries(feedId: feedId, limit: refreshLimit, withContent: true);
+    await _upsertEntries(list);
+    await (_db.update(_db.subscriptions)..where((t) => t.feedId.equals(feedId))).write(
+      SubscriptionsCompanion(syncedAt: Value(DateTime.now().millisecondsSinceEpoch)),
+    );
   }
 
-  /// 拉一页写入本地，并把这一页返回给调用方用于推进游标。
-  Future<List<FoloEntry>> fetchEntriesPage({
-    String? feedId,
-    required int feedType,
-    DateTime? olderThan,
-  }) async {
-    final list = await FoloApi.instance.entries(
-      feedId: feedId,
-      read: feedType == 0 ? false : null,
-      isCollection: feedType == 2 ? true : null,
-      limit: pageSize,
-      withContent: true,
-      olderThan: olderThan,
-    );
+  /// 刷新全部订阅：最久没刷新过的排在前面，单个失败不影响其余。
+  ///
+  /// 返回失败的订阅数。
+  Future<int> refreshAllFeeds({void Function(int done, int total)? onProgress}) async {
+    final rows = await (_db.select(_db.subscriptions)
+          ..orderBy([(t) => OrderingTerm(expression: t.syncedAt, mode: OrderingMode.asc)]))
+        .get();
 
-    await _upsertEntries(list);
-    return list;
+    var failed = 0;
+    for (var i = 0; i < rows.length; i++) {
+      try {
+        await refreshFeed(rows[i].feedId);
+      } catch (_) {
+        failed++;
+      }
+      onProgress?.call(i + 1, rows.length);
+    }
+    return failed;
   }
 
   Future<void> _upsertEntries(List<FoloEntry> list) async {
