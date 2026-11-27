@@ -1,165 +1,71 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:drift/drift.dart' as drift;
 import 'package:flutter/material.dart';
-import 'package:rssqlite/database.dart';
-import 'package:rssqlite/service/download.dart';
-import 'package:rssqlite/service/rss.dart';
+import 'package:rssqlite/folo/api.dart';
+import 'package:rssqlite/folo/models.dart';
 import 'package:rssqlite/view/reader.dart';
 import 'package:rssqlite/widget.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-final _db = AppDatabase();
+/// 某个订阅下的条目列表。feedType: 0 = 未读, 1 = 所有, 2 = 星标。
+class EntryListScreen extends StatefulWidget {
+  final FoloSubscription subscription;
+  final int feedType;
 
-class ArticleListScreen extends StatefulWidget {
-  final Feed feed;
-  final int initialFeedType; // 接收外部传入的初始模式 (0 = 未读, 1 = 所有, 2 = 星标)
-
-  const ArticleListScreen({super.key, required this.feed, required this.initialFeedType});
+  const EntryListScreen({super.key, required this.subscription, required this.feedType});
 
   @override
-  State<ArticleListScreen> createState() => _ArticleListScreenState();
+  State<EntryListScreen> createState() => _EntryListScreenState();
 }
 
-class _ArticleListScreenState extends State<ArticleListScreen> {
-  // 0 代表未读，1 代表所有，2 代表星标
-  int _currentSubIndex = 0;
-  List<Article> _articles = [];
-  bool _isLoading = true;
+class _EntryListScreenState extends State<EntryListScreen> {
+  late int _feedType = widget.feedType;
+  List<FoloEntry> _entries = [];
+  bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    _currentSubIndex = widget.initialFeedType; // 初始化为传入的模式
-    _loadArticles();
+    _load();
   }
 
-  Future<void> _loadArticles() async {
-    setState(() => _isLoading = true);
+  Future<void> _load() async {
     try {
-      final query = _db.select(_db.articles)..where((tbl) => tbl.feedUrl.equals(widget.feed.feedUrl));
-
-      if (_currentSubIndex == 0) {
-        // 未读：过滤掉 0（已读）和 1（星标）
-        query.where((tbl) => tbl.status.equals('0').not() & tbl.status.equals('1').not());
-      } else if (_currentSubIndex == 2) {
-        // 星标：仅保留 1（星标）
-        query.where((tbl) => tbl.status.equals('1'));
-      }
-
-      query.orderBy([(tbl) => drift.OrderingTerm(expression: tbl.date, mode: drift.OrderingMode.desc)]);
-
-      final data = await query.get();
+      final data = await FoloApi.instance.entries(
+        feedId: widget.subscription.feedId,
+        read: _feedType == 0 ? false : null,
+        isCollection: _feedType == 2 ? true : null,
+      );
+      if (!mounted) return;
       setState(() {
-        _articles = data;
-        _isLoading = false;
+        _entries = data;
+        _loading = false;
       });
     } catch (e) {
-      _isLoading = false;
-      showSnackBarGlobal("error", "$e");
-    }
-  }
-
-  Future<void> _refreshCurrentFeed() async {
-    final close = showSnackBarGlobal("load", "请稍候...");
-
-    try {
-      final xmlText = await downloadXmlFromServer(widget.feed.feedUrl);
-
-      // 调用合并后的平铺函数
-      final parsedData = parseRss(xmlText);
-      final List<Map<String, String>> parsedArticles = List<Map<String, String>>.from(parsedData['articles']);
-
-      // 提取解析到的新值
-      final String? parsedSite = parsedData['siteUrl'];
-      final String? parsedIcon = parsedData['iconUrl'];
-
-      // 逻辑：如果解析到了非空字段就覆盖新值，否则严格保留原本数据库里的值
-      final String siteUrl = (parsedSite != null && parsedSite.trim().isNotEmpty)
-          ? parsedSite.trim()
-          : widget.feed.siteUrl;
-
-      final String iconUrl = (parsedIcon != null && parsedIcon.trim().isNotEmpty)
-          ? parsedIcon.trim()
-          : widget.feed.iconUrl;
-
-      if (parsedArticles.isNotEmpty) {
-        final List<ArticlesCompanion> companions = parsedArticles.map((item) {
-          return ArticlesCompanion(
-            guid: drift.Value(item['guid']!),
-            title: drift.Value(item['title']!),
-            feedUrl: drift.Value(widget.feed.feedUrl),
-            link: drift.Value(item['link']!),
-            description: drift.Value(item['description']!),
-            content: drift.Value(item['content']!),
-            enclosure: drift.Value(item['enclosure']!),
-            author: drift.Value(item['author']!),
-            date: drift.Value(item['date']!),
-          );
-        }).toList();
-
-        await _db.batch((batch) {
-          batch.insertAll(_db.articles, companions, mode: drift.InsertMode.insertOrIgnore);
-        });
-      }
-
-      final nowTimestamp = (DateTime.now().millisecondsSinceEpoch).toString();
-      await (_db.update(_db.feeds)..where((tbl) => tbl.feedUrl.equals(widget.feed.feedUrl))).write(
-        FeedsCompanion(
-          lastUpdated: drift.Value(nowTimestamp),
-          siteUrl: drift.Value(siteUrl),
-          iconUrl: drift.Value(iconUrl),
-        ),
-      );
-      close();
-      await _loadArticles();
-    } catch (e) {
-      close();
-      showSnackBarGlobal("error", "$e");
-    }
-  }
-
-  String _getSummary(String description, String content) {
-    if (description.trim().isNotEmpty) {
-      return description.replaceAll(RegExp(r'<[^>]*>'), '').trim();
-    }
-    if (content.trim().isNotEmpty) {
-      final plainContent = content.replaceAll(RegExp(r'<[^>]*>'), '').trim();
-      return plainContent.length > 80 ? '${plainContent.substring(0, 80)}...' : plainContent;
-    }
-    return '无内容摘要';
-  }
-
-  String _formatTimestamp(String timestampStr) {
-    try {
-      final seconds = int.parse(timestampStr);
-      final date = DateTime.fromMillisecondsSinceEpoch(seconds);
-      return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-    } catch (_) {
-      return timestampStr;
-    }
-  }
-
-  Future<void> _handleArticleTap(Article article) async {
-    if (widget.feed.displayMode == 'web') {
-      final uri = Uri.parse(article.link);
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        showSnackBarGlobal("error", "无法打开网页链接: ${article.link}");
-      }
-      _loadArticles();
-    } else {
       if (!mounted) return;
-      final currentIndex = _articles.indexOf(article);
-
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => ReaderScreen(allArticles: _articles, initialIndex: currentIndex),
-        ),
-      );
-
-      _loadArticles();
+      setState(() => _loading = false);
+      showSnackBarGlobal("error", "$e");
     }
+  }
+
+  Future<void> _open(int index) async {
+    final entry = _entries[index];
+
+    if (!entry.read) {
+      entry.read = true;
+      FoloApi.instance.markRead([entry.id]).catchError((_) {});
+    }
+
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => ReaderScreen(entries: _entries, initialIndex: index),
+      ),
+    );
+
+    if (!mounted) return;
+    _load();
+  }
+
+  String _formatDate(DateTime date) {
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
   }
 
   @override
@@ -167,42 +73,36 @@ class _ArticleListScreenState extends State<ArticleListScreen> {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: Text(widget.feed.title)),
-      body: _isLoading
+      appBar: AppBar(title: Text(widget.subscription.displayTitle)),
+      body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _articles.isEmpty
+          : _entries.isEmpty
           ? RefreshIndicator(
-              onRefresh: _refreshCurrentFeed,
+              onRefresh: _load,
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 child: SizedBox(
                   height: MediaQuery.of(context).size.height * 0.7,
                   child: Center(
                     child: Text(
-                      '当前分类下没有文章\n下拉可以触发同步刷新',
+                      '当前分类下没有文章\n下拉刷新',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: colorScheme.primary.withAlpha(160), // 使用主题色并带有适度透明度以符合提示语视觉
-                        height: 1.5,
-                      ),
+                      style: TextStyle(color: colorScheme.primary.withAlpha(160), height: 1.5),
                     ),
                   ),
                 ),
               ),
             )
           : RefreshIndicator(
-              onRefresh: _refreshCurrentFeed,
+              onRefresh: _load,
               child: ListView.builder(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 physics: const AlwaysScrollableScrollPhysics(),
-                itemCount: _articles.length,
+                itemCount: _entries.length,
                 itemBuilder: (context, index) {
-                  final article = _articles[index];
-                  final summary = _getSummary(article.description, article.content);
-                  final dateText = _formatTimestamp(article.date);
-
-                  final isUnread = article.status != '0' && article.status != '1';
-                  final hasEnclosure = article.enclosure.trim().isNotEmpty;
+                  final entry = _entries[index];
+                  final thumbnail = entry.thumbnail;
+                  final isUnread = !entry.read;
 
                   const double imageWidth = 100.0;
                   const double imageHeight = 74.0;
@@ -213,7 +113,7 @@ class _ArticleListScreenState extends State<ArticleListScreen> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
-                      onTap: () => _handleArticleTap(article),
+                      onTap: () => _open(index),
                       child: Padding(
                         padding: const EdgeInsets.all(14.0),
                         child: IntrinsicHeight(
@@ -228,7 +128,7 @@ class _ArticleListScreenState extends State<ArticleListScreen> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          article.title,
+                                          entry.title.isEmpty ? '(无标题)' : entry.title,
                                           maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -242,7 +142,7 @@ class _ArticleListScreenState extends State<ArticleListScreen> {
                                         ),
                                         const SizedBox(height: 6),
                                         Text(
-                                          summary,
+                                          entry.summary,
                                           maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -256,14 +156,14 @@ class _ArticleListScreenState extends State<ArticleListScreen> {
                                       ],
                                     ),
                                   ),
-                                  if (hasEnclosure) ...[
+                                  if (thumbnail.isNotEmpty) ...[
                                     const SizedBox(width: 14),
                                     Opacity(
                                       opacity: isUnread ? 1.0 : 0.6,
                                       child: ClipRRect(
                                         borderRadius: BorderRadius.circular(8),
                                         child: CachedNetworkImage(
-                                          imageUrl: article.enclosure,
+                                          imageUrl: thumbnail,
                                           width: imageWidth,
                                           height: imageHeight,
                                           fit: BoxFit.cover,
@@ -298,7 +198,7 @@ class _ArticleListScreenState extends State<ArticleListScreen> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      article.author.isNotEmpty ? article.author : '',
+                                      entry.author,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -311,12 +211,12 @@ class _ArticleListScreenState extends State<ArticleListScreen> {
                                   Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      if (article.status == '1') ...[
+                                      if (entry.starred) ...[
                                         Icon(Icons.star, size: 12, color: colorScheme.primary),
                                         const SizedBox(width: 4),
                                       ],
                                       Text(
-                                        dateText,
+                                        _formatDate(entry.publishedAt),
                                         style: TextStyle(
                                           fontSize: 11,
                                           color: colorScheme.outline.withValues(alpha: isUnread ? 1.0 : 0.6),
@@ -345,15 +245,16 @@ class _ArticleListScreenState extends State<ArticleListScreen> {
           BottomNavigationBarItem(icon: Icon(Icons.rss_feed_outlined), activeIcon: Icon(Icons.rss_feed), label: '所有'),
           BottomNavigationBarItem(icon: Icon(Icons.star_outline), activeIcon: Icon(Icons.star), label: '星标'),
         ],
-        currentIndex: _currentSubIndex,
+        currentIndex: _feedType,
         selectedItemColor: colorScheme.primary,
         unselectedItemColor: colorScheme.secondary,
         type: BottomNavigationBarType.fixed,
         onTap: (index) {
           setState(() {
-            _currentSubIndex = index;
+            _feedType = index;
+            _loading = true;
           });
-          _loadArticles();
+          _load();
         },
       ),
     );
