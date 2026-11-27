@@ -26,17 +26,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  /// 打开页面只读本地库；从没同步过时才向云端取一次。
-  Future<void> _load() async {
-    await _render();
-    final store = FoloStore.instance;
-    final ready =
-        await store.hasSyncedSubscriptions() &&
-        (widget.feedType != 2 || await store.hasSyncedEntries(feedType: 2));
-    if (!ready) await _sync();
+    _render();
   }
 
   /// 主动更新：把订阅与未读数写进本地库，再重新渲染。
