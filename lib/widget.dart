@@ -34,7 +34,11 @@ class _BottomNavBarState extends State<BottomNavBar> {
   }
 
   void _onItemTapped(int index) {
-    setState(() => _selectedIndex = index);
+    setState(() {
+      _selectedIndex = index;
+      // 三个 Tab 的数据都来自本地库，切换时重建一次，避免下拉刷新后其他 Tab 还是旧数据
+      _reloadTick++;
+    });
     _pageController.jumpToPage(index);
   }
 
