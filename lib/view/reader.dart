@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
-import 'package:rssqlite/folo/api.dart';
 import 'package:rssqlite/folo/models.dart';
+import 'package:rssqlite/folo/store.dart';
 import 'package:rssqlite/widget.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+/// 阅读页。
+///
+/// 打开文章不会自动标记已读 —— 已读状态只能通过列表里的批量操作变更。
+/// 星标是单条操作，同样遵循「云端成功后才更新本地」。
 class ReaderScreen extends StatefulWidget {
   final List<FoloEntry> entries;
   final int initialIndex;
@@ -25,7 +29,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
     super.initState();
     _currentIndex = widget.initialIndex;
     _scrollController.addListener(_scrollListener);
-    _markCurrentRead();
   }
 
   @override
@@ -37,13 +40,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   FoloEntry get _entry => widget.entries[_currentIndex];
 
-  void _markCurrentRead() {
-    final entry = _entry;
-    if (entry.read) return;
-    entry.read = true;
-    FoloApi.instance.markRead([entry.id]).catchError((_) {});
-  }
-
   void _scrollListener() {
     if (!_scrollController.hasClients) return;
     final maxScroll = _scrollController.position.maxScrollExtent;
@@ -54,32 +50,22 @@ class _ReaderScreenState extends State<ReaderScreen> {
     });
   }
 
-  Future<void> _toggleRead() async {
-    final entry = _entry;
-    final next = !entry.read;
-    setState(() => entry.read = next);
-    try {
-      if (next) {
-        await FoloApi.instance.markRead([entry.id]);
-      } else {
-        await FoloApi.instance.markUnread(entry.id);
-      }
-    } catch (e) {
-      showSnackBarGlobal("error", "$e");
-    }
-  }
-
   Future<void> _toggleStar() async {
     final entry = _entry;
     final next = !entry.starred;
-    setState(() => entry.starred = next);
+    final close = showSnackBarGlobal("load", "正在同步到云端...");
     try {
       if (next) {
-        await FoloApi.instance.star(entry.id, entry.view);
+        await FoloStore.instance.star({entry.id: entry.view});
       } else {
-        await FoloApi.instance.unstar(entry.id);
+        await FoloStore.instance.unstar([entry.id]);
       }
+      close();
+      if (!mounted) return;
+      setState(() => entry.starred = next);
     } catch (e) {
+      close();
+      if (!mounted) return;
       showSnackBarGlobal("error", "$e");
     }
   }
@@ -91,7 +77,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _readingProgress = 0.0;
     });
     _scrollController.jumpTo(0);
-    _markCurrentRead();
   }
 
   Future<void> _launchInBrowser(String url) async {
@@ -128,6 +113,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.of(context).pop()),
+        actions: [
+          if (entry.read)
+            const Padding(
+              padding: EdgeInsets.only(right: 12),
+              child: Center(child: Text('已读', style: TextStyle(fontSize: 12))),
+            ),
+        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(2.0),
           child: LinearProgressIndicator(
@@ -223,11 +215,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
               icon: const Icon(Icons.arrow_back_ios_new),
               color: isFirst ? colorScheme.outline.withAlpha(76) : colorScheme.primary,
               onPressed: isFirst ? null : () => _changeEntry(_currentIndex - 1),
-            ),
-            IconButton(
-              icon: Icon(entry.read ? Icons.visibility : Icons.visibility_off),
-              color: entry.read ? colorScheme.primary : colorScheme.outline.withAlpha(128),
-              onPressed: _toggleRead,
             ),
             IconButton(
               icon: const Icon(Icons.language),
