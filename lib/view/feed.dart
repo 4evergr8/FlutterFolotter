@@ -23,25 +23,48 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   Map<String, List<FoloSubscription>> _grouped = {};
   bool _loading = true;
 
+  bool _syncing = false;
+  int _done = 0;
+  int _total = 0;
+
   @override
   void initState() {
     super.initState();
     _render();
   }
 
-  /// 主动更新：把订阅与未读数写进本地库，再重新渲染。
+  /// 主动更新：先同步订阅与未读数，再把每个订阅的最新条目各拉一遍。
+  /// 最久没刷新过的订阅排在最前面。
   Future<void> _sync() async {
+    if (_syncing) return;
+    setState(() {
+      _syncing = true;
+      _done = 0;
+      _total = 0;
+    });
+
     try {
       final store = FoloStore.instance;
       await store.syncSubscriptions();
-      if (widget.feedType == 2) {
-        // 星标页要先有一批收藏条目，才知道哪些订阅带星标
-        await store.fetchEntriesPage(feedType: 2);
-      }
       await _render();
+
+      final failed = await store.refreshAllFeeds(
+        onProgress: (done, total) {
+          if (!mounted) return;
+          setState(() {
+            _done = done;
+            _total = total;
+          });
+        },
+      );
+
+      await _render();
+      if (failed > 0) showSnackBarGlobal("error", "$failed 个订阅更新失败");
     } catch (e) {
       if (!mounted) return;
       showSnackBarGlobal("error", "$e");
+    } finally {
+      if (mounted) setState(() => _syncing = false);
     }
   }
 
@@ -78,6 +101,30 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     });
   }
 
+  Widget _buildProgress() {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 6, 4, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(2),
+            child: LinearProgressIndicator(
+              value: _total == 0 ? null : _done / _total,
+              minHeight: 3,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _total == 0 ? '正在同步订阅列表...' : '正在更新 $_done/$_total 个订阅',
+            style: TextStyle(fontSize: 11, color: colorScheme.outline),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -87,18 +134,22 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     if (_grouped.isEmpty) {
       return RefreshIndicator(
         onRefresh: _sync,
-        child: SingleChildScrollView(
+        child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          child: SizedBox(
-            height: MediaQuery.of(context).size.height * 0.7,
-            child: Center(
-              child: Text(
-                widget.feedType == 2 ? '还没有星标条目\n下拉刷新' : '没有匹配的订阅源\n下拉刷新',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Theme.of(context).colorScheme.primary, height: 1.5),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          children: [
+            if (_syncing) _buildProgress(),
+            SizedBox(
+              height: MediaQuery.of(context).size.height * 0.6,
+              child: Center(
+                child: Text(
+                  widget.feedType == 2 ? '还没有星标条目\n下拉刷新' : '没有匹配的订阅源\n下拉刷新',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Theme.of(context).colorScheme.primary, height: 1.5),
+                ),
               ),
             ),
-          ),
+          ],
         ),
       );
     }
@@ -107,8 +158,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       onRefresh: _sync,
       child: ListView.builder(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        itemCount: _grouped.keys.length,
-        itemBuilder: (context, groupIndex) {
+        itemCount: _grouped.keys.length + (_syncing ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (_syncing && index == 0) return _buildProgress();
+
+          final groupIndex = _syncing ? index - 1 : index;
           final categoryName = _grouped.keys.elementAt(groupIndex);
           final feedsInGroup = _grouped[categoryName] ?? [];
 
