@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:rssqlite/folo/models.dart';
 import 'package:rssqlite/main.dart';
 import 'package:rssqlite/view/add.dart';
 import 'package:rssqlite/view/feed.dart';
 import 'package:rssqlite/view/settings.dart';
 
 class BottomNavBar extends StatefulWidget {
-  const BottomNavBar({super.key});
+  final FoloUser user;
+  final VoidCallback onSignedOut;
+
+  const BottomNavBar({super.key, required this.user, required this.onSignedOut});
 
   @override
   State<BottomNavBar> createState() => _BottomNavBarState();
@@ -14,15 +18,14 @@ class BottomNavBar extends StatefulWidget {
 
 class _BottomNavBarState extends State<BottomNavBar> {
   int _selectedIndex = 0;
+  int _reloadTick = 0;
   late final PageController _pageController;
 
-  // 3 个核心页面栏位（未读、所有、星标）
-  // 统一复用同一个 RssFeedScreen 页面组件，通过 feedType 参数进行数据查询区分
-  // feedType 对应关系: 0 = 未读, 1 = 所有, 2 = 星标
-  static final List<Widget> _widgetOptions = <Widget>[
-    const RssFeedScreen(feedType: 0), // 未读
-    const RssFeedScreen(feedType: 1), // 所有
-    const RssFeedScreen(feedType: 2), // 星标
+  // feedType: 0 = 未读, 1 = 所有, 2 = 星标
+  List<Widget> _buildPages() => <Widget>[
+    SubscriptionScreen(key: ValueKey('unread-$_reloadTick'), feedType: 0),
+    SubscriptionScreen(key: ValueKey('all-$_reloadTick'), feedType: 1),
+    SubscriptionScreen(key: ValueKey('starred-$_reloadTick'), feedType: 2),
   ];
 
   @override
@@ -32,10 +35,15 @@ class _BottomNavBarState extends State<BottomNavBar> {
   }
 
   void _onItemTapped(int index) {
-    setState(() {
-      _selectedIndex = index;
-      _pageController.jumpToPage(index);
-    });
+    setState(() => _selectedIndex = index);
+    _pageController.jumpToPage(index);
+  }
+
+  /// 设置页或添加页可能改变订阅关系，返回后重建列表以重新拉取。
+  Future<void> _pushAndReload(Widget page) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (context) => page));
+    if (!mounted) return;
+    setState(() => _reloadTick++);
   }
 
   @override
@@ -58,25 +66,21 @@ class _BottomNavBarState extends State<BottomNavBar> {
         actions: [
           IconButton(
             icon: const Icon(Icons.settings),
-            onPressed: () {
-              Navigator.of(context).push(MaterialPageRoute(builder: (context) => const SettingsScreen()));
-            },
+            onPressed: () => _pushAndReload(
+              SettingsScreen(user: widget.user, onSignedOut: widget.onSignedOut),
+            ),
           ),
           IconButton(
             icon: const Icon(Icons.add_circle_outline),
-            onPressed: () {
-              Navigator.of(context).push(MaterialPageRoute(builder: (context) => const AddFeedScreen()));
-            },
+            onPressed: () => _pushAndReload(const AddSubscriptionScreen()),
           ),
         ],
       ),
       body: PageView(
         controller: _pageController,
         physics: const NeverScrollableScrollPhysics(),
-        children: _widgetOptions,
-        onPageChanged: (index) {
-          setState(() => _selectedIndex = index);
-        },
+        children: _buildPages(),
+        onPageChanged: (index) => setState(() => _selectedIndex = index),
       ),
       bottomNavigationBar: BottomNavigationBar(
         items: const [
@@ -87,7 +91,6 @@ class _BottomNavBarState extends State<BottomNavBar> {
           ),
           BottomNavigationBarItem(icon: Icon(Icons.rss_feed_outlined), activeIcon: Icon(Icons.rss_feed), label: '所有'),
           BottomNavigationBarItem(icon: Icon(Icons.star_outline), activeIcon: Icon(Icons.star), label: '星标'),
-          BottomNavigationBarItem(icon: Icon(Icons.code_outlined), activeIcon: Icon(Icons.code), label: '脚本'),
         ],
         currentIndex: _selectedIndex,
         selectedItemColor: Theme.of(context).colorScheme.primary,
