@@ -8,7 +8,7 @@ import 'package:rssqlite/widget.dart';
 /// 某个订阅下的条目列表。
 ///
 /// feedType: 0 = 未读, 1 = 所有, 2 = 星标。
-/// 列表只从本地库读；下拉刷新与滚动到底部时才向云端继续取，因此没有固定条数上限。
+/// 列表只从本地库读；下拉刷新时把当前订阅的最新一页拉下来写库，不翻页。
 class EntryListScreen extends StatefulWidget {
   final FoloSubscription subscription;
   final int feedType;
@@ -22,13 +22,10 @@ class EntryListScreen extends StatefulWidget {
 class _EntryListScreenState extends State<EntryListScreen> {
   late int _feedType = widget.feedType;
 
-  final ScrollController _scroll = ScrollController();
   List<FoloEntry> _entries = [];
 
   bool _loading = true;
-  bool _syncing = false;
-  bool _hasMore = false;
-  DateTime? _cursor;
+  bool _refreshing = false;
 
   bool _selecting = false;
   final Set<String> _selected = {};
@@ -36,27 +33,10 @@ class _EntryListScreenState extends State<EntryListScreen> {
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_onScroll);
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _scroll.removeListener(_onScroll);
-    _scroll.dispose();
-    super.dispose();
+    _render();
   }
 
   // ------------------------------------------------------------ 数据
-
-  /// 只读本地库，不发任何请求。
-  Future<void> _load() async {
-    await _render();
-    if (_entries.length >= FoloStore.pageSize && mounted) {
-      // 本地存量已经满一页，说明更早的还没拉完，允许滚动继续翻页
-      setState(() => _hasMore = true);
-    }
-  }
 
   Future<void> _render() async {
     final list = await FoloStore.instance.localEntries(
@@ -70,41 +50,21 @@ class _EntryListScreenState extends State<EntryListScreen> {
     });
   }
 
-  /// 主动更新：从云端拉一页写进本地库，再重新渲染。
-  Future<void> _loadPage({bool first = false}) async {
-    if (_syncing) return;
-    if (!first && !_hasMore) return;
-
-    _syncing = true;
+  /// 主动更新：只刷新当前订阅的最新一页，本地旧条目保留。
+  Future<void> _refresh() async {
+    if (_refreshing) return;
+    _refreshing = true;
     try {
       final store = FoloStore.instance;
-      final before = first
-          ? null
-          : (_cursor ??
-                await store.oldestLocalPublishedAt(feedId: widget.subscription.feedId, feedType: _feedType));
-
-      final page = await store.fetchEntriesPage(
-        feedId: widget.subscription.feedId,
-        feedType: _feedType,
-        olderThan: before,
-      );
-
-      if (!mounted) return;
-      _hasMore = page.length >= FoloStore.pageSize;
-      if (page.isNotEmpty) _cursor = page.last.publishedAt;
+      await store.refreshFeed(widget.subscription.feedId);
+      // 新条目可能带来未读变化，顺手把角标数字对齐云端
+      await store.syncUnreadCounts();
       await _render();
     } catch (e) {
       if (!mounted) return;
       showSnackBarGlobal("error", "$e");
     } finally {
-      _syncing = false;
-    }
-  }
-
-  void _onScroll() {
-    if (!_scroll.hasClients) return;
-    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 320) {
-      _loadPage();
+      _refreshing = false;
     }
   }
 
@@ -229,7 +189,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
           ? const Center(child: CircularProgressIndicator())
           : _entries.isEmpty
           ? RefreshIndicator(
-              onRefresh: () => _loadPage(first: true),
+              onRefresh: _refresh,
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 child: SizedBox(
@@ -245,23 +205,12 @@ class _EntryListScreenState extends State<EntryListScreen> {
               ),
             )
           : RefreshIndicator(
-              onRefresh: () => _loadPage(first: true),
+              onRefresh: _refresh,
               child: ListView.builder(
-                controller: _scroll,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 physics: const AlwaysScrollableScrollPhysics(),
-                itemCount: _entries.length + (_hasMore ? 1 : 0),
-                itemBuilder: (context, index) {
-                  if (index >= _entries.length) {
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 20),
-                      child: Center(
-                        child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-                      ),
-                    );
-                  }
-                  return _buildCard(context, index);
-                },
+                itemCount: _entries.length,
+                itemBuilder: (context, index) => _buildCard(context, index),
               ),
             ),
       bottomNavigationBar: _selecting ? _buildActionBar(colorScheme) : _buildNavBar(colorScheme),
@@ -478,12 +427,10 @@ class _EntryListScreenState extends State<EntryListScreen> {
         setState(() {
           _feedType = index;
           _loading = true;
-          _hasMore = false;
-          _cursor = null;
           _selecting = false;
           _selected.clear();
         });
-        _load();
+        _render();
       },
     );
   }
