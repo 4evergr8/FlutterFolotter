@@ -94,6 +94,18 @@ class $SubscriptionsTable extends Subscriptions
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _syncedAtMeta = const VerificationMeta(
+    'syncedAt',
+  );
+  @override
+  late final GeneratedColumn<int> syncedAt = GeneratedColumn<int>(
+    'synced_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     feedId,
@@ -104,6 +116,7 @@ class $SubscriptionsTable extends Subscriptions
     siteUrl,
     image,
     unread,
+    syncedAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -167,6 +180,12 @@ class $SubscriptionsTable extends Subscriptions
         unread.isAcceptableOrUnknown(data['unread']!, _unreadMeta),
       );
     }
+    if (data.containsKey('synced_at')) {
+      context.handle(
+        _syncedAtMeta,
+        syncedAt.isAcceptableOrUnknown(data['synced_at']!, _syncedAtMeta),
+      );
+    }
     return context;
   }
 
@@ -208,6 +227,10 @@ class $SubscriptionsTable extends Subscriptions
         DriftSqlType.int,
         data['${effectivePrefix}unread'],
       )!,
+      syncedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}synced_at'],
+      )!,
     );
   }
 
@@ -226,6 +249,9 @@ class Subscription extends DataClass implements Insertable<Subscription> {
   final String siteUrl;
   final String image;
   final int unread;
+
+  /// 上次成功刷新条目的时间（毫秒），0 表示从未刷新
+  final int syncedAt;
   const Subscription({
     required this.feedId,
     required this.title,
@@ -235,6 +261,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
     required this.siteUrl,
     required this.image,
     required this.unread,
+    required this.syncedAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -247,6 +274,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
     map['site_url'] = Variable<String>(siteUrl);
     map['image'] = Variable<String>(image);
     map['unread'] = Variable<int>(unread);
+    map['synced_at'] = Variable<int>(syncedAt);
     return map;
   }
 
@@ -260,6 +288,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
       siteUrl: Value(siteUrl),
       image: Value(image),
       unread: Value(unread),
+      syncedAt: Value(syncedAt),
     );
   }
 
@@ -277,6 +306,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
       siteUrl: serializer.fromJson<String>(json['siteUrl']),
       image: serializer.fromJson<String>(json['image']),
       unread: serializer.fromJson<int>(json['unread']),
+      syncedAt: serializer.fromJson<int>(json['syncedAt']),
     );
   }
   @override
@@ -291,6 +321,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
       'siteUrl': serializer.toJson<String>(siteUrl),
       'image': serializer.toJson<String>(image),
       'unread': serializer.toJson<int>(unread),
+      'syncedAt': serializer.toJson<int>(syncedAt),
     };
   }
 
@@ -303,6 +334,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
     String? siteUrl,
     String? image,
     int? unread,
+    int? syncedAt,
   }) => Subscription(
     feedId: feedId ?? this.feedId,
     title: title ?? this.title,
@@ -312,6 +344,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
     siteUrl: siteUrl ?? this.siteUrl,
     image: image ?? this.image,
     unread: unread ?? this.unread,
+    syncedAt: syncedAt ?? this.syncedAt,
   );
   Subscription copyWithCompanion(SubscriptionsCompanion data) {
     return Subscription(
@@ -323,6 +356,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
       siteUrl: data.siteUrl.present ? data.siteUrl.value : this.siteUrl,
       image: data.image.present ? data.image.value : this.image,
       unread: data.unread.present ? data.unread.value : this.unread,
+      syncedAt: data.syncedAt.present ? data.syncedAt.value : this.syncedAt,
     );
   }
 
@@ -336,7 +370,8 @@ class Subscription extends DataClass implements Insertable<Subscription> {
           ..write('feedUrl: $feedUrl, ')
           ..write('siteUrl: $siteUrl, ')
           ..write('image: $image, ')
-          ..write('unread: $unread')
+          ..write('unread: $unread, ')
+          ..write('syncedAt: $syncedAt')
           ..write(')'))
         .toString();
   }
@@ -351,6 +386,7 @@ class Subscription extends DataClass implements Insertable<Subscription> {
     siteUrl,
     image,
     unread,
+    syncedAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -363,7 +399,8 @@ class Subscription extends DataClass implements Insertable<Subscription> {
           other.feedUrl == this.feedUrl &&
           other.siteUrl == this.siteUrl &&
           other.image == this.image &&
-          other.unread == this.unread);
+          other.unread == this.unread &&
+          other.syncedAt == this.syncedAt);
 }
 
 class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
@@ -375,6 +412,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
   final Value<String> siteUrl;
   final Value<String> image;
   final Value<int> unread;
+  final Value<int> syncedAt;
   final Value<int> rowid;
   const SubscriptionsCompanion({
     this.feedId = const Value.absent(),
@@ -385,6 +423,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
     this.siteUrl = const Value.absent(),
     this.image = const Value.absent(),
     this.unread = const Value.absent(),
+    this.syncedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   SubscriptionsCompanion.insert({
@@ -396,6 +435,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
     this.siteUrl = const Value.absent(),
     this.image = const Value.absent(),
     this.unread = const Value.absent(),
+    this.syncedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : feedId = Value(feedId);
   static Insertable<Subscription> custom({
@@ -407,6 +447,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
     Expression<String>? siteUrl,
     Expression<String>? image,
     Expression<int>? unread,
+    Expression<int>? syncedAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -418,6 +459,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
       if (siteUrl != null) 'site_url': siteUrl,
       if (image != null) 'image': image,
       if (unread != null) 'unread': unread,
+      if (syncedAt != null) 'synced_at': syncedAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -431,6 +473,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
     Value<String>? siteUrl,
     Value<String>? image,
     Value<int>? unread,
+    Value<int>? syncedAt,
     Value<int>? rowid,
   }) {
     return SubscriptionsCompanion(
@@ -442,6 +485,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
       siteUrl: siteUrl ?? this.siteUrl,
       image: image ?? this.image,
       unread: unread ?? this.unread,
+      syncedAt: syncedAt ?? this.syncedAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -473,6 +517,9 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
     if (unread.present) {
       map['unread'] = Variable<int>(unread.value);
     }
+    if (syncedAt.present) {
+      map['synced_at'] = Variable<int>(syncedAt.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -490,6 +537,7 @@ class SubscriptionsCompanion extends UpdateCompanion<Subscription> {
           ..write('siteUrl: $siteUrl, ')
           ..write('image: $image, ')
           ..write('unread: $unread, ')
+          ..write('syncedAt: $syncedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1207,6 +1255,7 @@ typedef $$SubscriptionsTableCreateCompanionBuilder =
       Value<String> siteUrl,
       Value<String> image,
       Value<int> unread,
+      Value<int> syncedAt,
       Value<int> rowid,
     });
 typedef $$SubscriptionsTableUpdateCompanionBuilder =
@@ -1219,6 +1268,7 @@ typedef $$SubscriptionsTableUpdateCompanionBuilder =
       Value<String> siteUrl,
       Value<String> image,
       Value<int> unread,
+      Value<int> syncedAt,
       Value<int> rowid,
     });
 
@@ -1268,6 +1318,11 @@ class $$SubscriptionsTableFilterComposer
 
   ColumnFilters<int> get unread => $composableBuilder(
     column: $table.unread,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncedAt => $composableBuilder(
+    column: $table.syncedAt,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -1320,6 +1375,11 @@ class $$SubscriptionsTableOrderingComposer
     column: $table.unread,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get syncedAt => $composableBuilder(
+    column: $table.syncedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$SubscriptionsTableAnnotationComposer
@@ -1354,6 +1414,9 @@ class $$SubscriptionsTableAnnotationComposer
 
   GeneratedColumn<int> get unread =>
       $composableBuilder(column: $table.unread, builder: (column) => column);
+
+  GeneratedColumn<int> get syncedAt =>
+      $composableBuilder(column: $table.syncedAt, builder: (column) => column);
 }
 
 class $$SubscriptionsTableTableManager
@@ -1395,6 +1458,7 @@ class $$SubscriptionsTableTableManager
                 Value<String> siteUrl = const Value.absent(),
                 Value<String> image = const Value.absent(),
                 Value<int> unread = const Value.absent(),
+                Value<int> syncedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => SubscriptionsCompanion(
                 feedId: feedId,
@@ -1405,6 +1469,7 @@ class $$SubscriptionsTableTableManager
                 siteUrl: siteUrl,
                 image: image,
                 unread: unread,
+                syncedAt: syncedAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -1417,6 +1482,7 @@ class $$SubscriptionsTableTableManager
                 Value<String> siteUrl = const Value.absent(),
                 Value<String> image = const Value.absent(),
                 Value<int> unread = const Value.absent(),
+                Value<int> syncedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => SubscriptionsCompanion.insert(
                 feedId: feedId,
@@ -1427,6 +1493,7 @@ class $$SubscriptionsTableTableManager
                 siteUrl: siteUrl,
                 image: image,
                 unread: unread,
+                syncedAt: syncedAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
