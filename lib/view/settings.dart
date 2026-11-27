@@ -2,8 +2,11 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:rssqlite/folo/api.dart';
 import 'package:rssqlite/folo/models.dart';
-import 'package:rssqlite/widget.dart';
+import 'package:rssqlite/folo/store.dart';
 
+/// 账号信息与退出登录。
+///
+/// 订阅的增删改全部由 Folo 云端负责，这里不提供任何订阅管理入口。
 class SettingsScreen extends StatefulWidget {
   final FoloUser user;
   final VoidCallback onSignedOut;
@@ -15,7 +18,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  List<FoloSubscription> _subscriptions = [];
+  int _subscriptionCount = 0;
   int _totalUnread = 0;
   bool _loading = true;
 
@@ -26,50 +29,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _load() async {
+    final store = FoloStore.instance;
     try {
-      final subscriptions = await FoloApi.instance.subscriptions();
-      final total = await FoloApi.instance.totalUnread();
-      if (!mounted) return;
-      setState(() {
-        _subscriptions = subscriptions;
-        _totalUnread = total;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      showSnackBarGlobal("error", "$e");
+      await store.syncSubscriptions();
+    } catch (_) {
+      // 拉取失败就用本地已有数据展示
     }
-  }
-
-  Future<void> _unsubscribe(FoloSubscription item) async {
-    final theme = Theme.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('取消订阅'),
-        content: Text('确定要在 Folo 账号中取消订阅 [${item.displayTitle}] 吗？'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text('确定', style: TextStyle(color: theme.colorScheme.error)),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-
-    final close = showSnackBarGlobal("load", "请稍候...");
-    try {
-      await FoloApi.instance.unsubscribe(item.feedId);
-      close();
-      showSnackBarGlobal("success", "已取消订阅");
-      _load();
-    } catch (e) {
-      close();
-      showSnackBarGlobal("error", "$e");
-    }
+    final subscriptions = await store.subscriptions();
+    final unread = await store.totalUnread();
+    if (!mounted) return;
+    setState(() {
+      _subscriptionCount = subscriptions.length;
+      _totalUnread = unread;
+      _loading = false;
+    });
   }
 
   Future<void> _signOut() async {
@@ -101,7 +74,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final user = widget.user;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('账号与订阅', style: TextStyle(fontWeight: FontWeight.bold))),
+      appBar: AppBar(title: const Text('账号', style: TextStyle(fontWeight: FontWeight.bold))),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -155,59 +128,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    Expanded(
-                      child: _StatCard(label: '订阅数', value: '${_subscriptions.length}'),
-                    ),
+                    Expanded(child: _StatCard(label: '订阅数', value: '$_subscriptionCount')),
                     const SizedBox(width: 10),
-                    Expanded(
-                      child: _StatCard(label: '未读', value: '$_totalUnread'),
-                    ),
+                    Expanded(child: _StatCard(label: '未读', value: '$_totalUnread')),
                   ],
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 20),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Text(
-                    '订阅管理 (${_subscriptions.length})',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: theme.colorScheme.outline),
+                    '订阅的新增、修改与删除请在 Folo 官方客户端操作，本应用只负责阅读。',
+                    style: TextStyle(fontSize: 12, color: theme.colorScheme.outline, height: 1.6),
                   ),
                 ),
-                if (_subscriptions.isEmpty)
-                  const Center(
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(vertical: 40),
-                      child: Text('暂无任何订阅源', style: TextStyle(color: Colors.grey)),
-                    ),
-                  )
-                else
-                  ..._subscriptions.map((item) {
-                    final groupText = item.category.trim().isEmpty ? '未分组' : item.category.trim();
-                    return Card(
-                      margin: const EdgeInsets.symmetric(vertical: 4),
-                      elevation: 0.5,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      color: theme.colorScheme.surfaceContainerLow,
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                        title: Text(
-                          item.displayTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          '[$groupText] ${item.feed.url}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: theme.colorScheme.outline),
-                        ),
-                        trailing: IconButton(
-                          icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
-                          onPressed: () => _unsubscribe(item),
-                        ),
-                      ),
-                    );
-                  }),
                 const SizedBox(height: 20),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
