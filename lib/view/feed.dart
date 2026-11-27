@@ -8,8 +8,8 @@ import 'package:rssqlite/widget.dart';
 
 /// 订阅列表。feedType: 0 = 未读, 1 = 所有, 2 = 星标。
 ///
-/// 先用本地库渲染，再向云端拉取覆盖；订阅的新增/修改/删除一律由 Folo 云端完成，
-/// 本应用只读。
+/// 只从本地库渲染，下拉刷新时才向云端拉取并写库。订阅的新增/修改/删除
+/// 一律由 Folo 云端完成，本应用只读。
 class SubscriptionScreen extends StatefulWidget {
   final int feedType;
 
@@ -29,9 +29,18 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     _load();
   }
 
+  /// 打开页面只读本地库；从没同步过时才向云端取一次。
   Future<void> _load() async {
     await _render();
+    final store = FoloStore.instance;
+    final ready =
+        await store.hasSyncedSubscriptions() &&
+        (widget.feedType != 2 || await store.hasSyncedEntries(feedType: 2));
+    if (!ready) await _sync();
+  }
 
+  /// 主动更新：把订阅与未读数写进本地库，再重新渲染。
+  Future<void> _sync() async {
     try {
       final store = FoloStore.instance;
       await store.syncSubscriptions();
@@ -87,7 +96,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
 
     if (_grouped.isEmpty) {
       return RefreshIndicator(
-        onRefresh: _load,
+        onRefresh: _sync,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           child: SizedBox(
@@ -105,7 +114,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     }
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: _sync,
       child: ListView.builder(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         itemCount: _grouped.keys.length,
@@ -175,7 +184,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                         builder: (context) => EntryListScreen(subscription: item, feedType: widget.feedType),
                       ),
                     );
-                    _load();
+                    // 列表里改的已读/星标已经落库，回来按本地库重画即可
+                    _render();
                   },
                 );
               }).toList(),
