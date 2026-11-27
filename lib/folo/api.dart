@@ -258,12 +258,18 @@ class FoloApi {
 
   // ---------------------------------------------------------------- 条目
 
+  /// [olderThan] 用于向下翻页，取比该时间更早的条目。
+  ///
+  /// 注意：服务端把 `publishedAfter` / `publishedBefore` 的语义写反了（实测
+  /// `publishedAfter` 返回的是更早的条目，`publishedBefore` 返回更晚的），
+  /// 因此这里按实测行为发送 `publishedAfter`。
   Future<List<FoloEntry>> entries({
     String? feedId,
     bool? read,
     bool? isCollection,
     int limit = 50,
     bool withContent = true,
+    DateTime? olderThan,
   }) async {
     final data = await _request(
       'POST',
@@ -272,6 +278,7 @@ class FoloApi {
         'feedId': ?feedId,
         'read': ?read,
         'isCollection': ?isCollection,
+        'publishedAfter': ?olderThan?.toUtc().toIso8601String(),
         'limit': limit,
         'withContent': withContent,
         'sortOrder': 'desc',
