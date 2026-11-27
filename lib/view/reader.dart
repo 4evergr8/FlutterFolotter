@@ -7,8 +7,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 /// 阅读页。
 ///
-/// 打开文章不会自动标记已读 —— 已读状态只能通过列表里的批量操作变更。
-/// 星标是单条操作，同样遵循「云端成功后才更新本地」。
+/// 打开文章不会自动标记已读 —— 已读状态由底部按钮或列表里的批量操作变更。
+/// 星标与已读都是单条操作，同样遵循「云端成功后才更新本地」。
 class ReaderScreen extends StatefulWidget {
   final List<FoloEntry> entries;
   final int initialIndex;
@@ -48,6 +48,26 @@ class _ReaderScreenState extends State<ReaderScreen> {
     setState(() {
       _readingProgress = maxScroll <= 0 ? 0.0 : (currentScroll / maxScroll).clamp(0.0, 1.0);
     });
+  }
+
+  Future<void> _toggleRead() async {
+    final entry = _entry;
+    final next = !entry.read;
+    final close = showSnackBarGlobal("load", "正在同步到云端...");
+    try {
+      if (next) {
+        await FoloStore.instance.markRead([entry.id]);
+      } else {
+        await FoloStore.instance.markUnread([entry.id]);
+      }
+      close();
+      if (!mounted) return;
+      setState(() => entry.read = next);
+    } catch (e) {
+      close();
+      if (!mounted) return;
+      showSnackBarGlobal("error", "$e");
+    }
   }
 
   Future<void> _toggleStar() async {
@@ -113,13 +133,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.of(context).pop()),
-        actions: [
-          if (entry.read)
-            const Padding(
-              padding: EdgeInsets.only(right: 12),
-              child: Center(child: Text('已读', style: TextStyle(fontSize: 12))),
-            ),
-        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(2.0),
           child: LinearProgressIndicator(
@@ -215,6 +228,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
               icon: const Icon(Icons.arrow_back_ios_new),
               color: isFirst ? colorScheme.outline.withAlpha(76) : colorScheme.primary,
               onPressed: isFirst ? null : () => _changeEntry(_currentIndex - 1),
+            ),
+            IconButton(
+              tooltip: entry.read ? '标为未读' : '标为已读',
+              icon: Icon(entry.read ? Icons.circle : Icons.circle_outlined, size: 20),
+              color: entry.read ? colorScheme.primary : colorScheme.outline,
+              onPressed: _toggleRead,
             ),
             IconButton(
               icon: const Icon(Icons.language),
