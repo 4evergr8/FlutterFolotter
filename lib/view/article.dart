@@ -49,14 +49,10 @@ class _EntryListScreenState extends State<EntryListScreen> {
 
   // ------------------------------------------------------------ 数据
 
-  /// 打开页面只读本地库；这个列表从没同步过时才向云端取一次。
+  /// 只读本地库，不发任何请求。
   Future<void> _load() async {
     await _render();
-    final store = FoloStore.instance;
-    final synced = await store.hasSyncedEntries(feedId: widget.subscription.feedId, feedType: _feedType);
-    if (!synced) {
-      await _loadPage(first: true);
-    } else if (_entries.length >= FoloStore.pageSize && mounted) {
+    if (_entries.length >= FoloStore.pageSize && mounted) {
       // 本地存量已经满一页，说明更早的还没拉完，允许滚动继续翻页
       setState(() => _hasMore = true);
     }
