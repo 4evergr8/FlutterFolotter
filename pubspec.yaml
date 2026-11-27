@@ -1,5 +1,5 @@
 name: rssqlite
-description: "用SQlite进行存储的RSS客户端"
+description: "基于 Folo 官方 API 的 RSS 客户端"
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
 version: 1.0.1+2
@@ -11,32 +11,19 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.9
-  drift: ^2.33.0
-  flutter_launcher_icons: ^0.14.4
   dio: ^5.9.2
-  drift_flutter: ^0.3.0
-  sqlite3_flutter_libs: ^0.6.0+eol
-  path_provider: ^2.1.5
+  shared_preferences: ^2.5.3
   url_launcher: ^6.3.2
-  share_plus: ^12.0.2
   collection: ^1.19.1
   flutter_widget_from_html: ^0.17.2
   cached_network_image: ^3.4.1
-  file_picker: ^11.0.2
-  path: ^1.9.1
   google_fonts: ^8.1.0
-  xml: ^6.6.1
-  change_app_package_name: ^1.5.0
+  flutter_launcher_icons: ^0.14.4
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-
-  # Drift 专属的代码生成器
-  drift_dev: ^2.33.0
-  # 统一的代码生成自动化工具
-  build_runner: ^2.15.0
 
 flutter:
   uses-material-design: true
