@@ -30,13 +30,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _load() async {
     final store = FoloStore.instance;
-    if (!await store.hasSyncedSubscriptions()) {
-      try {
-        await store.syncSubscriptions();
-      } catch (_) {
-        // 拉取失败就用本地已有数据展示
-      }
-    }
     final subscriptions = await store.subscriptions();
     final unread = await store.totalUnread();
     if (!mounted) return;
