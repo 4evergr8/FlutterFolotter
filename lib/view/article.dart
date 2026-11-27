@@ -8,8 +8,7 @@ import 'package:rssqlite/widget.dart';
 /// 某个订阅下的条目列表。
 ///
 /// feedType: 0 = 未读, 1 = 所有, 2 = 星标。
-/// 列表来自本地库，滚动到底部时用 publishedBefore 游标向云端继续翻页，
-/// 因此没有固定条数上限。
+/// 列表只从本地库读；下拉刷新与滚动到底部时才向云端继续取，因此没有固定条数上限。
 class EntryListScreen extends StatefulWidget {
   final FoloSubscription subscription;
   final int feedType;
@@ -28,7 +27,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
 
   bool _loading = true;
   bool _syncing = false;
-  bool _hasMore = true;
+  bool _hasMore = false;
   DateTime? _cursor;
 
   bool _selecting = false;
@@ -38,7 +37,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    _refresh();
+    _load();
   }
 
   @override
@@ -50,9 +49,17 @@ class _EntryListScreenState extends State<EntryListScreen> {
 
   // ------------------------------------------------------------ 数据
 
-  Future<void> _refresh() async {
+  /// 打开页面只读本地库；这个列表从没同步过时才向云端取一次。
+  Future<void> _load() async {
     await _render();
-    await _loadPage(first: true);
+    final store = FoloStore.instance;
+    final synced = await store.hasSyncedEntries(feedId: widget.subscription.feedId, feedType: _feedType);
+    if (!synced) {
+      await _loadPage(first: true);
+    } else if (_entries.length >= FoloStore.pageSize && mounted) {
+      // 本地存量已经满一页，说明更早的还没拉完，允许滚动继续翻页
+      setState(() => _hasMore = true);
+    }
   }
 
   Future<void> _render() async {
@@ -67,6 +74,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
     });
   }
 
+  /// 主动更新：从云端拉一页写进本地库，再重新渲染。
   Future<void> _loadPage({bool first = false}) async {
     if (_syncing) return;
     if (!first && !_hasMore) return;
@@ -111,7 +119,8 @@ class _EntryListScreenState extends State<EntryListScreen> {
       ),
     );
     if (!mounted) return;
-    _refresh();
+    // 阅读页可能改了已读/星标，回列表直接按本地库重画
+    await _render();
   }
 
   // ------------------------------------------------------------ 批量操作
@@ -224,7 +233,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
           ? const Center(child: CircularProgressIndicator())
           : _entries.isEmpty
           ? RefreshIndicator(
-              onRefresh: _refresh,
+              onRefresh: () => _loadPage(first: true),
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 child: SizedBox(
@@ -240,7 +249,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
               ),
             )
           : RefreshIndicator(
-              onRefresh: _refresh,
+              onRefresh: () => _loadPage(first: true),
               child: ListView.builder(
                 controller: _scroll,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -324,9 +333,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
                               fontSize: 15,
                               fontWeight: FontWeight.bold,
                               height: 1.3,
-                              color: isUnread
-                                  ? colorScheme.onSurface
-                                  : colorScheme.onSurface.withValues(alpha: 0.45),
+                              color: colorScheme.onSurface,
                             ),
                           ),
                           const SizedBox(height: 6),
@@ -337,44 +344,48 @@ class _EntryListScreenState extends State<EntryListScreen> {
                             style: TextStyle(
                               fontSize: 13,
                               height: 1.35,
-                              color: isUnread
-                                  ? colorScheme.onSurfaceVariant
-                                  : colorScheme.onSurface.withValues(alpha: 0.45),
+                              color: colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ],
                       ),
                     ),
+                    if (isUnread)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8, top: 6),
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(shape: BoxShape.circle, color: colorScheme.primary),
+                        ),
+                      ),
                     if (thumbnail.isNotEmpty) ...[
                       const SizedBox(width: 14),
-                      Opacity(
-                        opacity: isUnread ? 1.0 : 0.6,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: CachedNetworkImage(
-                            imageUrl: thumbnail,
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: CachedNetworkImage(
+                          imageUrl: thumbnail,
+                          width: imageWidth,
+                          height: imageHeight,
+                          fit: BoxFit.cover,
+                          alignment: Alignment.center,
+                          placeholder: (context, url) => Container(
                             width: imageWidth,
                             height: imageHeight,
-                            fit: BoxFit.cover,
+                            color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
                             alignment: Alignment.center,
-                            placeholder: (context, url) => Container(
-                              width: imageWidth,
-                              height: imageHeight,
-                              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-                              alignment: Alignment.center,
-                              child: const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 1.5),
-                              ),
+                            child: const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 1.5),
                             ),
-                            errorWidget: (context, url, error) => Container(
-                              width: imageWidth,
-                              height: imageHeight,
-                              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-                              alignment: Alignment.center,
-                              child: Icon(Icons.broken_image, size: 20, color: colorScheme.outline),
-                            ),
+                          ),
+                          errorWidget: (context, url, error) => Container(
+                            width: imageWidth,
+                            height: imageHeight,
+                            color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                            alignment: Alignment.center,
+                            child: Icon(Icons.broken_image, size: 20, color: colorScheme.outline),
                           ),
                         ),
                       ),
@@ -390,10 +401,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
                         entry.author,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: colorScheme.outline.withValues(alpha: isUnread ? 1.0 : 0.6),
-                        ),
+                        style: TextStyle(fontSize: 11, color: colorScheme.outline),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -406,10 +414,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
                         ],
                         Text(
                           _formatDate(entry.publishedAt),
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: colorScheme.outline.withValues(alpha: isUnread ? 1.0 : 0.6),
-                          ),
+                          style: TextStyle(fontSize: 11, color: colorScheme.outline),
                         ),
                       ],
                     ),
@@ -477,12 +482,12 @@ class _EntryListScreenState extends State<EntryListScreen> {
         setState(() {
           _feedType = index;
           _loading = true;
-          _hasMore = true;
+          _hasMore = false;
           _cursor = null;
           _selecting = false;
           _selected.clear();
         });
-        _refresh();
+        _load();
       },
     );
   }
