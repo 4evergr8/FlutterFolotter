@@ -1,17 +1,15 @@
-import 'package:drift/drift.dart' as drift;
 import 'package:flutter/material.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
+import 'package:rssqlite/folo/api.dart';
+import 'package:rssqlite/folo/models.dart';
+import 'package:rssqlite/widget.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../database.dart';
-
-final _db = AppDatabase();
-
 class ReaderScreen extends StatefulWidget {
-  final List<Article> allArticles;
+  final List<FoloEntry> entries;
   final int initialIndex;
 
-  const ReaderScreen({super.key, required this.allArticles, required this.initialIndex});
+  const ReaderScreen({super.key, required this.entries, required this.initialIndex});
 
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
@@ -20,13 +18,14 @@ class ReaderScreen extends StatefulWidget {
 class _ReaderScreenState extends State<ReaderScreen> {
   late int _currentIndex;
   final ScrollController _scrollController = ScrollController();
-  double _readingProgress = 0.0; // 记录阅读进度
+  double _readingProgress = 0.0;
 
   @override
   void initState() {
     super.initState();
     _currentIndex = widget.initialIndex;
-    _scrollController.addListener(_scrollListener); // 监听滚动事件
+    _scrollController.addListener(_scrollListener);
+    _markCurrentRead();
   }
 
   @override
@@ -36,116 +35,92 @@ class _ReaderScreenState extends State<ReaderScreen> {
     super.dispose();
   }
 
-  // 计算滚动进度
+  FoloEntry get _entry => widget.entries[_currentIndex];
+
+  void _markCurrentRead() {
+    final entry = _entry;
+    if (entry.read) return;
+    entry.read = true;
+    FoloApi.instance.markRead([entry.id]).catchError((_) {});
+  }
+
   void _scrollListener() {
     if (!_scrollController.hasClients) return;
     final maxScroll = _scrollController.position.maxScrollExtent;
     final currentScroll = _scrollController.position.pixels;
 
     setState(() {
-      if (maxScroll <= 0) {
-        _readingProgress = 0.0;
-      } else {
-        // 限制进度范围在 0.0 到 1.0 之间
-        _readingProgress = (currentScroll / maxScroll).clamp(0.0, 1.0);
-      }
+      _readingProgress = maxScroll <= 0 ? 0.0 : (currentScroll / maxScroll).clamp(0.0, 1.0);
     });
   }
 
-  // 切换已读/未读状态
   Future<void> _toggleRead() async {
-    if (_currentIndex < 0 || _currentIndex >= widget.allArticles.length) return;
-    final article = widget.allArticles[_currentIndex];
-
-    final isCurrentlyRead = article.status == '0' || article.status == '1';
-    // 取消已读时，星标也必须强制取消，变为未读状态 ''
-    final newStatus = isCurrentlyRead ? '' : '0';
-
+    final entry = _entry;
+    final next = !entry.read;
+    setState(() => entry.read = next);
     try {
-      await (_db.update(
-        _db.articles,
-      )..where((tbl) => tbl.guid.equals(article.guid))).write(ArticlesCompanion(status: drift.Value(newStatus)));
-
-      setState(() {
-        widget.allArticles[_currentIndex] = article.copyWith(status: newStatus);
-      });
+      if (next) {
+        await FoloApi.instance.markRead([entry.id]);
+      } else {
+        await FoloApi.instance.markUnread(entry.id);
+      }
     } catch (e) {
-      debugPrint('切换已读状态失败: $e');
+      showSnackBarGlobal("error", "$e");
     }
   }
 
-  // 切换星标状态
   Future<void> _toggleStar() async {
-    if (_currentIndex < 0 || _currentIndex >= widget.allArticles.length) return;
-    final article = widget.allArticles[_currentIndex];
-
-    final isStarred = article.status == '1';
-    // 开启星标时变为 '1'（自带已读属性）；取消星标时变为 '0'（保留已读状态）
-    final newStatus = isStarred ? '0' : '1';
-
+    final entry = _entry;
+    final next = !entry.starred;
+    setState(() => entry.starred = next);
     try {
-      await (_db.update(
-        _db.articles,
-      )..where((tbl) => tbl.guid.equals(article.guid))).write(ArticlesCompanion(status: drift.Value(newStatus)));
-
-      setState(() {
-        widget.allArticles[_currentIndex] = article.copyWith(status: newStatus);
-      });
+      if (next) {
+        await FoloApi.instance.star(entry.id, entry.view);
+      } else {
+        await FoloApi.instance.unstar(entry.id);
+      }
     } catch (e) {
-      debugPrint('切换星标状态失败: $e');
+      showSnackBarGlobal("error", "$e");
     }
   }
 
-  void _changeArticle(int newIndex) {
-    if (newIndex >= 0 && newIndex < widget.allArticles.length) {
-      setState(() {
-        _currentIndex = newIndex;
-        _readingProgress = 0.0; // 切换文章时重置进度条
-      });
-      _scrollController.jumpTo(0);
-    }
+  void _changeEntry(int newIndex) {
+    if (newIndex < 0 || newIndex >= widget.entries.length) return;
+    setState(() {
+      _currentIndex = newIndex;
+      _readingProgress = 0.0;
+    });
+    _scrollController.jumpTo(0);
+    _markCurrentRead();
   }
 
   Future<void> _launchInBrowser(String url) async {
+    if (url.isEmpty) return;
     final uri = Uri.parse(url);
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('无法打开链接: $url')));
-      }
+      showSnackBarGlobal("error", "无法打开链接: $url");
     }
   }
 
-  String _formatTimestamp(String timestampStr) {
-    try {
-      final seconds = int.parse(timestampStr);
-      final date = DateTime.fromMillisecondsSinceEpoch(seconds); // 戳通常是秒，修正为毫秒映射
-      return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')} ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
-    } catch (_) {
-      return timestampStr;
-    }
+  String _formatTime(DateTime date) {
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')} '
+        '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
   }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    if (widget.allArticles.isEmpty) {
+    if (widget.entries.isEmpty) {
       return const Scaffold(body: Center(child: Text('没有可读的文章')));
     }
 
-    final currentArticle = widget.allArticles[_currentIndex];
-    final bool isFirst = _currentIndex == 0;
-    final bool isLast = _currentIndex == widget.allArticles.length - 1;
-
-    // 逻辑判定：状态为 '0' 或 '1' 均属于已读
-    final bool isRead = currentArticle.status == '0' || currentArticle.status == '1';
-    final bool isStarred = currentArticle.status == '1';
-
-    final String mainContent = currentArticle.content.trim().isNotEmpty
-        ? currentArticle.content
-        : currentArticle.description;
+    final entry = _entry;
+    final isFirst = _currentIndex == 0;
+    final isLast = _currentIndex == widget.entries.length - 1;
+    final body = entry.body;
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
@@ -153,7 +128,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.of(context).pop()),
-        // 在 AppBar 底部放置进度条
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(2.0),
           child: LinearProgressIndicator(
@@ -176,7 +150,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    currentArticle.title,
+                    entry.title.isEmpty ? '(无标题)' : entry.title,
                     style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.bold,
@@ -187,12 +161,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   const SizedBox(height: 16),
                   Row(
                     children: [
-                      if (currentArticle.author.isNotEmpty) ...[
+                      if (entry.author.isNotEmpty) ...[
                         Icon(Icons.person_outline, size: 14, color: colorScheme.onSurfaceVariant),
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
-                            currentArticle.author,
+                            entry.author,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 13),
@@ -203,7 +177,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       Icon(Icons.access_time, size: 14, color: colorScheme.onSurfaceVariant),
                       const SizedBox(width: 4),
                       Text(
-                        _formatTimestamp(currentArticle.date),
+                        _formatTime(entry.publishedAt),
                         style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 13),
                       ),
                     ],
@@ -220,9 +194,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
               margin: EdgeInsets.zero,
               child: Padding(
                 padding: const EdgeInsets.all(16.0),
-                child: mainContent.isNotEmpty
+                child: body.trim().isNotEmpty
                     ? HtmlWidget(
-                        mainContent,
+                        body,
                         textStyle: TextStyle(fontSize: 16.0, height: 1.6, color: colorScheme.onSurface),
                         onTapUrl: (url) async {
                           await _launchInBrowser(url);
@@ -245,35 +219,30 @@ class _ReaderScreenState extends State<ReaderScreen> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            // 1. 上一篇
             IconButton(
               icon: const Icon(Icons.arrow_back_ios_new),
               color: isFirst ? colorScheme.outline.withAlpha(76) : colorScheme.primary,
-              onPressed: isFirst ? null : () => _changeArticle(_currentIndex - 1),
+              onPressed: isFirst ? null : () => _changeEntry(_currentIndex - 1),
             ),
-            // 2. 已读/未读切换
             IconButton(
-              icon: Icon(isRead ? Icons.visibility : Icons.visibility_off),
-              color: isRead ? colorScheme.primary : colorScheme.outline.withAlpha(128),
+              icon: Icon(entry.read ? Icons.visibility : Icons.visibility_off),
+              color: entry.read ? colorScheme.primary : colorScheme.outline.withAlpha(128),
               onPressed: _toggleRead,
             ),
-            // 3. 浏览器打开
             IconButton(
               icon: const Icon(Icons.language),
               color: colorScheme.primary,
-              onPressed: currentArticle.link.isNotEmpty ? () => _launchInBrowser(currentArticle.link) : null,
+              onPressed: entry.url.isNotEmpty ? () => _launchInBrowser(entry.url) : null,
             ),
-            // 4. 星标切换
             IconButton(
-              icon: Icon(isStarred ? Icons.star : Icons.star_border),
-              color: isStarred ? Colors.amber : colorScheme.primary,
+              icon: Icon(entry.starred ? Icons.star : Icons.star_border),
+              color: entry.starred ? Colors.amber : colorScheme.primary,
               onPressed: _toggleStar,
             ),
-            // 5. 下一篇
             IconButton(
               icon: const Icon(Icons.arrow_forward_ios),
               color: isLast ? colorScheme.outline.withAlpha(76) : colorScheme.primary,
-              onPressed: isLast ? null : () => _changeArticle(_currentIndex + 1),
+              onPressed: isLast ? null : () => _changeEntry(_currentIndex + 1),
             ),
           ],
         ),
