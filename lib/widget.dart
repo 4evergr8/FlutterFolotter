@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:rssqlite/folo/models.dart';
 import 'package:rssqlite/main.dart';
-import 'package:rssqlite/view/add.dart';
 import 'package:rssqlite/view/feed.dart';
 import 'package:rssqlite/view/settings.dart';
 
@@ -69,10 +68,6 @@ class _BottomNavBarState extends State<BottomNavBar> {
             onPressed: () => _pushAndReload(
               SettingsScreen(user: widget.user, onSignedOut: widget.onSignedOut),
             ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.add_circle_outline),
-            onPressed: () => _pushAndReload(const AddSubscriptionScreen()),
           ),
         ],
       ),
