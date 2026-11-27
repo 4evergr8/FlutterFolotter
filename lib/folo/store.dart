@@ -19,35 +19,7 @@ class FoloStore {
 
   static const int pageSize = 50;
 
-  static const String _subscriptionsKey = 'subscriptions_synced';
-
   final AppDatabase _db = AppDatabase();
-
-  // ------------------------------------------------------------ 同步标记
-
-  String _entriesKey(String? feedId, int feedType) => 'entries_synced:$feedId:$feedType';
-
-  /// 订阅是否已经同步过至少一次
-  Future<bool> hasSyncedSubscriptions() async {
-    final query = _db.select(_db.keyValues)..where((t) => t.key.equals(_subscriptionsKey));
-    final row = await query.getSingleOrNull();
-    return row != null;
-  }
-
-  /// 某个列表（订阅 + 分类）是否已经拉取过至少一页
-  Future<bool> hasSyncedEntries({String? feedId, required int feedType}) async {
-    final query = _db.select(_db.keyValues)..where((t) => t.key.equals(_entriesKey(feedId, feedType)));
-    final row = await query.getSingleOrNull();
-    return row != null;
-  }
-
-  Future<void> _markSynced(String key) async {
-    await _db
-        .into(_db.keyValues)
-        .insertOnConflictUpdate(
-          KeyValuesCompanion.insert(key: key, value: Value(DateTime.now().toIso8601String())),
-        );
-  }
 
   // ------------------------------------------------------------ 订阅
 
@@ -97,8 +69,6 @@ class FoloStore {
     } else {
       await (_db.delete(_db.subscriptions)..where((t) => t.feedId.isNotIn(ids))).go();
     }
-
-    await _markSynced(_subscriptionsKey);
   }
 
   Future<int> totalUnread() async {
@@ -157,7 +127,6 @@ class FoloStore {
     );
 
     await _upsertEntries(list);
-    await _markSynced(_entriesKey(feedId, feedType));
     return list;
   }
 
