@@ -1,12 +1,15 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
-import 'package:rssqlite/folo/api.dart';
 import 'package:rssqlite/folo/models.dart';
+import 'package:rssqlite/folo/store.dart';
 import 'package:rssqlite/view/article.dart';
 import 'package:rssqlite/widget.dart';
 
 /// 订阅列表。feedType: 0 = 未读, 1 = 所有, 2 = 星标。
+///
+/// 先用本地库渲染，再向云端拉取覆盖；订阅的新增/修改/删除一律由 Folo 云端完成，
+/// 本应用只读。
 class SubscriptionScreen extends StatefulWidget {
   final int feedType;
 
@@ -27,53 +30,53 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   }
 
   Future<void> _load() async {
-    final api = FoloApi.instance;
+    await _render();
+
     try {
-      final subscriptions = await api.subscriptions();
-      final counts = await api.unreadCounts();
-
-      for (final item in subscriptions) {
-        item.unread = counts[item.feedId] ?? 0;
+      final store = FoloStore.instance;
+      await store.syncSubscriptions();
+      if (widget.feedType == 2) {
+        // 星标页要先有一批收藏条目，才知道哪些订阅带星标
+        await store.fetchEntriesPage(feedType: 2);
       }
-
-      List<FoloSubscription> visible = subscriptions;
-
-      if (widget.feedType == 0) {
-        visible = subscriptions.where((item) => item.unread > 0).toList();
-      } else if (widget.feedType == 2) {
-        // 收藏接口只返回条目，从条目反推哪些订阅带星标
-        final starred = await api.entries(isCollection: true, limit: 100, withContent: false);
-        final feedIds = starred.map((entry) => entry.feed.id).toSet();
-        visible = subscriptions.where((item) => feedIds.contains(item.feedId)).toList();
-      }
-
-      final rawGrouped = visible.groupListsBy((item) {
-        final category = item.category.trim();
-        return category.isEmpty ? '未分组' : category;
-      });
-
-      final otherNames = rawGrouped.keys.where((key) => key != '未分组').toList()..sort();
-      final Map<String, List<FoloSubscription>> sorted = {};
-
-      if (rawGrouped.containsKey('未分组')) {
-        final list = rawGrouped['未分组']!..sort((a, b) => a.displayTitle.compareTo(b.displayTitle));
-        sorted['未分组'] = list;
-      }
-      for (final name in otherNames) {
-        final list = rawGrouped[name]!..sort((a, b) => a.displayTitle.compareTo(b.displayTitle));
-        sorted[name] = list;
-      }
-
-      if (!mounted) return;
-      setState(() {
-        _grouped = sorted;
-        _loading = false;
-      });
+      await _render();
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
       showSnackBarGlobal("error", "$e");
     }
+  }
+
+  Future<void> _render() async {
+    final store = FoloStore.instance;
+    var visible = await store.subscriptions();
+
+    if (widget.feedType == 0) {
+      visible = visible.where((item) => item.unread > 0).toList();
+    } else if (widget.feedType == 2) {
+      final starredFeedIds = await store.starredFeedIds();
+      visible = visible.where((item) => starredFeedIds.contains(item.feedId)).toList();
+    }
+
+    final rawGrouped = visible.groupListsBy((item) {
+      final category = item.category.trim();
+      return category.isEmpty ? '未分组' : category;
+    });
+
+    final otherNames = rawGrouped.keys.where((key) => key != '未分组').toList()..sort();
+    final Map<String, List<FoloSubscription>> sorted = {};
+
+    if (rawGrouped.containsKey('未分组')) {
+      sorted['未分组'] = rawGrouped['未分组']!..sort((a, b) => a.displayTitle.compareTo(b.displayTitle));
+    }
+    for (final name in otherNames) {
+      sorted[name] = rawGrouped[name]!..sort((a, b) => a.displayTitle.compareTo(b.displayTitle));
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _grouped = sorted;
+      _loading = false;
+    });
   }
 
   @override
