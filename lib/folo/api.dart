@@ -258,31 +258,15 @@ class FoloApi {
 
   // ---------------------------------------------------------------- 条目
 
-  /// [olderThan] 用于向下翻页，取比该时间更早的条目。
+  /// 拉取某个订阅最新的一页条目。
   ///
-  /// 注意：服务端把 `publishedAfter` / `publishedBefore` 的语义写反了（实测
-  /// `publishedAfter` 返回的是更早的条目，`publishedBefore` 返回更晚的），
-  /// 因此这里按实测行为发送 `publishedAfter`。
-  Future<List<FoloEntry>> entries({
-    String? feedId,
-    bool? read,
-    bool? isCollection,
-    int limit = 50,
-    bool withContent = true,
-    DateTime? olderThan,
-  }) async {
+  /// 服务端单次最多返回 100 条（超过会被静默截断到 100），因此 [limit] 写死 100。
+  /// 不做任何过滤：已读与星标状态都在响应里，由本地库按状态筛。
+  Future<List<FoloEntry>> entries({required String feedId, int limit = 100, bool withContent = true}) async {
     final data = await _request(
       'POST',
       '/entries',
-      data: {
-        'feedId': ?feedId,
-        'read': ?read,
-        'isCollection': ?isCollection,
-        'publishedAfter': ?olderThan?.toUtc().toIso8601String(),
-        'limit': limit,
-        'withContent': withContent,
-        'sortOrder': 'desc',
-      },
+      data: {'feedId': feedId, 'limit': limit, 'withContent': withContent, 'sortOrder': 'desc'},
     );
     if (data is! List) return [];
     return data
