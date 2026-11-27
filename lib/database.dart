@@ -44,10 +44,19 @@ class Entries extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-@DriftDatabase(tables: [Subscriptions, Entries])
+/// 同步元信息，例如上次同步时间。
+class KeyValues extends Table {
+  TextColumn get key => text()();
+  TextColumn get value => text().withDefault(const Constant(''))();
+
+  @override
+  Set<Column> get primaryKey => {key};
+}
+
+@DriftDatabase(tables: [Subscriptions, Entries, KeyValues])
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(driftDatabase(name: 'app_database'));
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 }
