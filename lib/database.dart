@@ -14,6 +14,9 @@ class Subscriptions extends Table {
   TextColumn get image => text().withDefault(const Constant(''))();
   IntColumn get unread => integer().withDefault(const Constant(0))();
 
+  /// 上次成功刷新条目的时间（毫秒），0 表示从未刷新
+  IntColumn get syncedAt => integer().withDefault(const Constant(0))();
+
   @override
   Set<Column> get primaryKey => {feedId};
 }
