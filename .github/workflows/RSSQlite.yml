@@ -1,4 +1,4 @@
-name: RSSQlite
+name: Folotter
 
 on:
   workflow_dispatch:
