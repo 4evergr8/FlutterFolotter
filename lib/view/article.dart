@@ -5,15 +5,21 @@ import 'package:folotter/folo/store.dart';
 import 'package:folotter/view/reader.dart';
 import 'package:folotter/widget.dart';
 
-/// 某个订阅下的条目列表。
+/// 一组订阅下的条目列表。单个订阅就是只有一个 feedId 的特例。
 ///
 /// feedType: 0 = 未读, 1 = 所有, 2 = 星标。
-/// 列表只从本地库读；下拉刷新时把当前订阅的最新一页拉下来写库，不翻页。
+/// 列表只从本地库读；下拉刷新时把这些订阅的最新一页拉下来写库，不翻页。
 class EntryListScreen extends StatefulWidget {
-  final FoloSubscription subscription;
+  final List<String> feedIds;
+  final String title;
   final int feedType;
 
-  const EntryListScreen({super.key, required this.subscription, required this.feedType});
+  const EntryListScreen({
+    super.key,
+    required this.feedIds,
+    required this.title,
+    required this.feedType,
+  });
 
   @override
   State<EntryListScreen> createState() => _EntryListScreenState();
@@ -40,7 +46,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
 
   Future<void> _render() async {
     final list = await FoloStore.instance.localEntries(
-      feedId: widget.subscription.feedId,
+      feedIds: widget.feedIds,
       feedType: _feedType,
     );
     if (!mounted) return;
@@ -50,16 +56,19 @@ class _EntryListScreenState extends State<EntryListScreen> {
     });
   }
 
-  /// 主动更新：只刷新当前订阅的最新一页，本地旧条目保留。
+  /// 主动更新：只刷新这些订阅的最新一页，本地旧条目保留。
   Future<void> _refresh() async {
     if (_refreshing) return;
     _refreshing = true;
     try {
       final store = FoloStore.instance;
-      await store.refreshFeed(widget.subscription.feedId);
+      final failed = await store.refreshFeeds(widget.feedIds);
       // 新条目可能带来未读变化，顺手把角标数字对齐云端
       await store.syncUnreadCounts();
       await _render();
+      if (failed > 0 && mounted) {
+        showSnackBarGlobal("error", "$failed 个订阅更新失败");
+      }
     } catch (e) {
       if (!mounted) return;
       showSnackBarGlobal("error", "$e");
@@ -71,7 +80,8 @@ class _EntryListScreenState extends State<EntryListScreen> {
   Future<void> _open(int index) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => ReaderScreen(entries: _entries, initialIndex: index),
+        builder: (context) =>
+            ReaderScreen(entries: _entries, initialIndex: index),
       ),
     );
     if (!mounted) return;
@@ -106,7 +116,10 @@ class _EntryListScreenState extends State<EntryListScreen> {
     });
   }
 
-  Future<void> _runBatch(String label, Future<void> Function(List<String> ids) action) async {
+  Future<void> _runBatch(
+    String label,
+    Future<void> Function(List<String> ids) action,
+  ) async {
     final ids = _selected.toList();
     if (ids.isEmpty) return;
 
@@ -162,9 +175,12 @@ class _EntryListScreenState extends State<EntryListScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: _selecting
-            ? IconButton(icon: const Icon(Icons.close), onPressed: _exitSelection)
+            ? IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: _exitSelection,
+              )
             : null,
-        title: Text(_selecting ? '已选 ${_selected.length}' : widget.subscription.displayTitle),
+        title: Text(_selecting ? '已选 ${_selected.length}' : widget.title),
         actions: _selecting
             ? [
                 TextButton(
@@ -198,7 +214,10 @@ class _EntryListScreenState extends State<EntryListScreen> {
                     child: Text(
                       '当前分类下没有文章\n下拉刷新',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: colorScheme.primary.withAlpha(160), height: 1.5),
+                      style: TextStyle(
+                        color: colorScheme.primary.withAlpha(160),
+                        height: 1.5,
+                      ),
                     ),
                   ),
                 ),
@@ -207,13 +226,18 @@ class _EntryListScreenState extends State<EntryListScreen> {
           : RefreshIndicator(
               onRefresh: _refresh,
               child: ListView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 physics: const AlwaysScrollableScrollPhysics(),
                 itemCount: _entries.length,
                 itemBuilder: (context, index) => _buildCard(context, index),
               ),
             ),
-      bottomNavigationBar: _selecting ? _buildActionBar(colorScheme) : _buildNavBar(colorScheme),
+      bottomNavigationBar: _selecting
+          ? _buildActionBar(colorScheme)
+          : _buildNavBar(colorScheme),
     );
   }
 
@@ -260,9 +284,13 @@ class _EntryListScreenState extends State<EntryListScreen> {
                       Padding(
                         padding: const EdgeInsets.only(top: 2, right: 10),
                         child: Icon(
-                          isSelected ? Icons.check_circle : Icons.radio_button_unchecked,
+                          isSelected
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked,
                           size: 20,
-                          color: isSelected ? colorScheme.primary : colorScheme.outline,
+                          color: isSelected
+                              ? colorScheme.primary
+                              : colorScheme.outline,
                         ),
                       ),
                     ],
@@ -301,7 +329,10 @@ class _EntryListScreenState extends State<EntryListScreen> {
                         child: Container(
                           width: 8,
                           height: 8,
-                          decoration: BoxDecoration(shape: BoxShape.circle, color: colorScheme.primary),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: colorScheme.primary,
+                          ),
                         ),
                       ),
                     if (thumbnail.isNotEmpty) ...[
@@ -317,20 +348,28 @@ class _EntryListScreenState extends State<EntryListScreen> {
                           placeholder: (context, url) => Container(
                             width: imageWidth,
                             height: imageHeight,
-                            color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                            color: colorScheme.surfaceContainerHighest
+                                .withValues(alpha: 0.3),
                             alignment: Alignment.center,
                             child: const SizedBox(
                               width: 16,
                               height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 1.5),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.5,
+                              ),
                             ),
                           ),
                           errorWidget: (context, url, error) => Container(
                             width: imageWidth,
                             height: imageHeight,
-                            color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                            color: colorScheme.surfaceContainerHighest
+                                .withValues(alpha: 0.3),
                             alignment: Alignment.center,
-                            child: Icon(Icons.broken_image, size: 20, color: colorScheme.outline),
+                            child: Icon(
+                              Icons.broken_image,
+                              size: 20,
+                              color: colorScheme.outline,
+                            ),
                           ),
                         ),
                       ),
@@ -346,7 +385,10 @@ class _EntryListScreenState extends State<EntryListScreen> {
                         entry.author,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: colorScheme.outline),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: colorScheme.outline,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -354,12 +396,19 @@ class _EntryListScreenState extends State<EntryListScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (entry.starred) ...[
-                          Icon(Icons.star, size: 12, color: colorScheme.primary),
+                          Icon(
+                            Icons.star,
+                            size: 12,
+                            color: colorScheme.primary,
+                          ),
                           const SizedBox(width: 4),
                         ],
                         Text(
                           _formatDate(entry.publishedAt),
-                          style: TextStyle(fontSize: 11, color: colorScheme.outline),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colorScheme.outline,
+                          ),
                         ),
                       ],
                     ),
@@ -416,8 +465,16 @@ class _EntryListScreenState extends State<EntryListScreen> {
           activeIcon: Icon(Icons.mark_as_unread),
           label: '未读',
         ),
-        BottomNavigationBarItem(icon: Icon(Icons.rss_feed_outlined), activeIcon: Icon(Icons.rss_feed), label: '所有'),
-        BottomNavigationBarItem(icon: Icon(Icons.star_outline), activeIcon: Icon(Icons.star), label: '星标'),
+        BottomNavigationBarItem(
+          icon: Icon(Icons.rss_feed_outlined),
+          activeIcon: Icon(Icons.rss_feed),
+          label: '所有',
+        ),
+        BottomNavigationBarItem(
+          icon: Icon(Icons.star_outline),
+          activeIcon: Icon(Icons.star),
+          label: '星标',
+        ),
       ],
       currentIndex: _feedType,
       selectedItemColor: colorScheme.primary,
