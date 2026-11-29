@@ -13,6 +13,8 @@ class FoloApi {
   static const String baseUrl = 'https://api.folo.is';
   static const String _tokenKey = 'folo_token';
   static const String _userKey = 'folo_user';
+  static const String _emailKey = 'folo_email';
+  static const String _passwordKey = 'folo_password';
 
   static final FoloApi instance = FoloApi._();
 
@@ -28,10 +30,18 @@ class FoloApi {
   );
 
   String? _token;
+  String? _email;
+  String? _password;
+  FoloUser? _user;
 
   String? get token => _token;
 
-  bool get isSignedIn => _token != null && _token!.isNotEmpty;
+  String? get email => _email;
+
+  FoloUser? get user => _user;
+
+  /// 是否已保存可用于重新登录的账号密码
+  bool get hasCredentials => _email != null && _password != null;
 
   Map<String, String> _authHeaders(String token) => {
     'Authorization': 'Bearer $token',
@@ -40,101 +50,89 @@ class FoloApi {
 
   // ---------------------------------------------------------------- 登录
 
-  /// 接受三种输入：完整的 `folo://auth?token=xxx` 深链、一次性 token、已登录的会话 token。
-  Future<FoloUser> signIn(String input) async {
-    final raw = _normalizeToken(input);
-    if (raw.isEmpty) throw '请输入 token';
-
-    // 一次性 token 交换成功后响应体里已经带了用户信息，不必再校验一次会话
+  /// 邮箱密码登录。服务端通过 `Set-Cookie` 下发 session token，落库的只有它。
+  Future<FoloUser> signIn(String email, String password) async {
     try {
       final resp = await _dio.post(
-        '/better-auth/one-time-token/apply',
-        data: {'token': raw},
+        '/better-auth/sign-in/email',
+        data: {'email': email, 'password': password},
         options: Options(headers: {'content-type': 'application/json'}),
       );
-      final session = _readSessionCookie(resp) ?? _readSessionFromBody(resp.data);
-      if (session != null) {
-        final user = _readUserFromBody(resp.data) ?? await _fetchSession(session);
-        if (user != null) {
-          await _persist(session, user);
-          return user;
-        }
-      }
-    } on DioException catch (e) {
-      // 网络问题要如实报错，别误报成 token 无效
-      final status = e.response?.statusCode;
-      if (status == null || status >= 500) {
-        throw '网络异常，请检查网络后重试';
-      }
-      // 其余情况说明不是一次性 token，下面按会话 token 再试一次
-    }
 
-    FoloUser? user;
-    try {
-      user = await _fetchSession(raw);
-    } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      if (status != 401 && status != 403) throw '网络异常，请检查网络后重试';
-    }
+      final session = _readSessionCookie(resp) ?? _readTokenFromBody(resp.data);
+      if (session == null) throw '服务端没有返回 session token';
 
-    if (user != null) {
-      await _persist(raw, user);
+      final user = _readUserFromBody(resp.data) ?? await _sessionUser(session);
+      if (user == null) throw '服务端没有返回用户信息';
+
+      _email = email;
+      _password = password;
+      await _persist(session, user);
       return user;
+    } on DioException catch (e) {
+      throw _errorText(e);
     }
-
-    throw 'token 无效或已过期';
   }
 
-  /// 冷启动时用本地保存的 token 恢复会话。
-  /// 网络异常时沿用上次缓存的账号，只有服务端明确否定凭据才清除本地 token。
-  Future<FoloUser?> restore() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(_tokenKey);
-    if (saved == null || saved.isEmpty) return null;
+  /// 用已保存的账号密码重新登录，换一个新的 session token。
+  Future<FoloUser> refreshSession() async {
+    final email = _email;
+    final password = _password;
+    if (email == null || password == null) throw '未保存账号密码';
+    return signIn(email, password);
+  }
 
-    final cached = prefs.getString(_userKey);
-
+  /// 用凭据查会话；网络或服务端错误都转成服务端原文。
+  Future<FoloUser?> _sessionUser(String token) async {
     try {
-      final resp = await _dio.get('/better-auth/get-session', options: Options(headers: _authHeaders(saved)));
-      final user = _readUserFromBody(resp.data);
-      if (user != null) {
-        await _persist(saved, user);
-        return user;
-      }
-      // 服务端返回 null 表示会话已失效
-      await prefs.remove(_tokenKey);
-      await prefs.remove(_userKey);
-      return null;
+      return await _fetchSession(token);
     } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      if (status == 401 || status == 403) {
-        await prefs.remove(_tokenKey);
-        await prefs.remove(_userKey);
-        return null;
-      }
-      if (cached != null) {
-        final user = _decodeUser(cached);
-        if (user != null) {
-          _token = saved;
-          return user;
-        }
-      }
-      return null;
+      throw _errorText(e);
     }
+  }
+
+  /// 把 DioException 还原成服务端原文（含 code），拿不到响应时退回 HTTP 状态。
+  String _errorText(DioException e) {
+    final body = e.response?.data;
+    if (body is Map && body['message'] != null) {
+      final code = body['code'];
+      return code == null ? '${body['message']}' : '${body['message']} (code $code)';
+    }
+    final status = e.response?.statusCode;
+    return status == null ? '${e.message}' : 'HTTP $status: ${e.message}';
+  }
+
+  /// 只从本地读取账号密码、session token 与账号信息，不发任何请求。
+  Future<void> loadCredentials() async {
+    final prefs = await SharedPreferences.getInstance();
+    _email = prefs.getString(_emailKey);
+    _password = prefs.getString(_passwordKey);
+    final saved = prefs.getString(_tokenKey);
+    if (saved != null && saved.isNotEmpty) _token = saved;
+    final cached = prefs.getString(_userKey);
+    if (cached != null) _user = _decodeUser(cached);
   }
 
   Future<void> signOut() async {
     _token = null;
+    _email = null;
+    _password = null;
+    _user = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_tokenKey);
     await prefs.remove(_userKey);
+    await prefs.remove(_emailKey);
+    await prefs.remove(_passwordKey);
   }
 
   Future<void> _persist(String token, FoloUser user) async {
     _token = token;
+    _user = user;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_tokenKey, token);
     await prefs.setString(_userKey, jsonEncode(user.toJson()));
+    if (_email != null) await prefs.setString(_emailKey, _email!);
+    if (_password != null) await prefs.setString(_passwordKey, _password!);
   }
 
   FoloUser? _decodeUser(String raw) {
@@ -154,21 +152,6 @@ class FoloApi {
     return null;
   }
 
-  String _normalizeToken(String input) {
-    var value = input.trim();
-    if (value.contains('token=')) {
-      value = value.split('token=').last.split('&').first;
-    }
-    if (value.contains('%')) {
-      try {
-        value = Uri.decodeComponent(value);
-      } catch (_) {
-        // 保持原样，交给服务端判断
-      }
-    }
-    return value;
-  }
-
   String? _readSessionCookie(Response<dynamic> resp) {
     final cookies = resp.headers.map['set-cookie'];
     if (cookies == null) return null;
@@ -179,8 +162,12 @@ class FoloApi {
     return null;
   }
 
-  String? _readSessionFromBody(dynamic data) {
-    if (data is Map && data['session'] is Map) {
+  /// 登录响应体里的 session token：`{token}` 或 `{session: {token}}`。
+  String? _readTokenFromBody(dynamic data) {
+    if (data is! Map) return null;
+    final direct = data['token'];
+    if (direct is String && direct.isNotEmpty) return direct;
+    if (data['session'] is Map) {
       final value = (data['session'] as Map)['token'];
       if (value is String && value.isNotEmpty) return value;
     }
@@ -197,14 +184,13 @@ class FoloApi {
 
   Future<dynamic> _request(String method, String path, {Object? data, Map<String, dynamic>? query}) async {
     final current = _token;
-    if (current == null) throw '尚未登录';
 
     try {
       final resp = await _dio.request<dynamic>(
         path,
         data: data,
         queryParameters: query,
-        options: Options(method: method, headers: _authHeaders(current)),
+        options: Options(method: method, headers: current == null ? null : _authHeaders(current)),
       );
 
       final body = resp.data;
@@ -217,9 +203,7 @@ class FoloApi {
       }
       return body;
     } on DioException catch (e) {
-      final body = e.response?.data;
-      if (body is Map && body['message'] != null) throw '${body['message']}';
-      throw '网络请求失败: ${e.message}';
+      throw _errorText(e);
     }
   }
 
