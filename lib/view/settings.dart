@@ -1,8 +1,8 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:rssqlite/folo/api.dart';
-import 'package:rssqlite/folo/models.dart';
-import 'package:rssqlite/folo/store.dart';
+import 'package:folotter/folo/api.dart';
+import 'package:folotter/folo/models.dart';
+import 'package:folotter/folo/store.dart';
 
 /// 设置页：邮箱密码登录、session 刷新与账号信息。
 ///
