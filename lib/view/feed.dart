@@ -23,6 +23,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   Map<String, List<FoloSubscription>> _grouped = {};
   bool _loading = true;
 
+  /// 被收起的分组名，默认全部展开
+  final Set<String> _collapsed = {};
+
   bool _syncing = false;
   int _done = 0;
   int _total = 0;
@@ -76,7 +79,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       visible = visible.where((item) => item.unread > 0).toList();
     } else if (widget.feedType == 2) {
       final starredFeedIds = await store.starredFeedIds();
-      visible = visible.where((item) => starredFeedIds.contains(item.feedId)).toList();
+      visible = visible
+          .where((item) => starredFeedIds.contains(item.feedId))
+          .toList();
     }
 
     final rawGrouped = visible.groupListsBy((item) {
@@ -84,14 +89,17 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       return category.isEmpty ? '未分组' : category;
     });
 
-    final otherNames = rawGrouped.keys.where((key) => key != '未分组').toList()..sort();
+    final otherNames = rawGrouped.keys.where((key) => key != '未分组').toList()
+      ..sort();
     final Map<String, List<FoloSubscription>> sorted = {};
 
     if (rawGrouped.containsKey('未分组')) {
-      sorted['未分组'] = rawGrouped['未分组']!..sort((a, b) => a.displayTitle.compareTo(b.displayTitle));
+      sorted['未分组'] = rawGrouped['未分组']!
+        ..sort((a, b) => a.displayTitle.compareTo(b.displayTitle));
     }
     for (final name in otherNames) {
-      sorted[name] = rawGrouped[name]!..sort((a, b) => a.displayTitle.compareTo(b.displayTitle));
+      sorted[name] = rawGrouped[name]!
+        ..sort((a, b) => a.displayTitle.compareTo(b.displayTitle));
     }
 
     if (!mounted) return;
@@ -99,6 +107,20 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       _grouped = sorted;
       _loading = false;
     });
+  }
+
+  /// 进入整个分组的文章列表（分组下所有订阅）
+  Future<void> _openGroup(String name, List<FoloSubscription> feeds) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => EntryListScreen(
+          feedIds: feeds.map((item) => item.feedId).toList(),
+          title: name,
+          feedType: widget.feedType,
+        ),
+      ),
+    );
+    _render();
   }
 
   Widget _buildProgress() {
@@ -145,7 +167,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 child: Text(
                   widget.feedType == 2 ? '还没有星标条目\n下拉刷新' : '没有匹配的订阅源\n下拉刷新',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Theme.of(context).colorScheme.primary, height: 1.5),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.primary,
+                    height: 1.5,
+                  ),
                 ),
               ),
             ),
@@ -165,74 +190,132 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           final groupIndex = _syncing ? index - 1 : index;
           final categoryName = _grouped.keys.elementAt(groupIndex);
           final feedsInGroup = _grouped[categoryName] ?? [];
+          final collapsed = _collapsed.contains(categoryName);
 
           return Card(
             margin: const EdgeInsets.symmetric(vertical: 6),
             elevation: 1,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
             clipBehavior: Clip.antiAlias,
-            child: ExpansionTile(
-              shape: const Border(),
-              backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
-              collapsedBackgroundColor: Theme.of(context).colorScheme.surface,
-              title: Text(categoryName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              trailing: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primary.withAlpha(25),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  '${feedsInGroup.length}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-              ),
-              initiallyExpanded: true,
-              children: feedsInGroup.map((item) {
-                return ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  leading: _FeedIcon(subscription: item),
-                  title: Text(
-                    item.displayTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-                  ),
-                  trailing: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: item.unread > 0
-                          ? Theme.of(context).colorScheme.primaryContainer
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(10),
+            child: Column(
+              children: [
+                InkWell(
+                  onTap: () => _openGroup(categoryName, feedsInGroup),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            categoryName,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.primary.withAlpha(25),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '${feedsInGroup.length}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: collapsed ? '展开' : '收起',
+                          icon: Icon(
+                            collapsed ? Icons.expand_more : Icons.expand_less,
+                          ),
+                          color: Theme.of(context).colorScheme.outline,
+                          onPressed: () {
+                            setState(() {
+                              if (collapsed) {
+                                _collapsed.remove(categoryName);
+                              } else {
+                                _collapsed.add(categoryName);
+                              }
+                            });
+                          },
+                        ),
+                      ],
                     ),
-                    child: Text(
-                      '${item.unread}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: item.unread > 0
-                            ? Theme.of(context).colorScheme.onPrimaryContainer
-                            : Colors.grey.shade400,
-                      ),
-                    ),
                   ),
-                  onTap: () async {
-                    await Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (context) => EntryListScreen(subscription: item, feedType: widget.feedType),
+                ),
+                if (!collapsed)
+                  ...feedsInGroup.map((item) {
+                    return ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 4,
                       ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      leading: _FeedIcon(subscription: item),
+                      title: Text(
+                        item.displayTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      trailing: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: item.unread > 0
+                              ? Theme.of(context).colorScheme.primaryContainer
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${item.unread}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: item.unread > 0
+                                ? Theme.of(
+                                    context,
+                                  ).colorScheme.onPrimaryContainer
+                                : Colors.grey.shade400,
+                          ),
+                        ),
+                      ),
+                      onTap: () async {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (context) => EntryListScreen(
+                              feedIds: [item.feedId],
+                              title: item.displayTitle,
+                              feedType: widget.feedType,
+                            ),
+                          ),
+                        );
+                        // 列表里改的已读/星标已经落库，回来按本地库重画即可
+                        _render();
+                      },
                     );
-                    // 列表里改的已读/星标已经落库，回来按本地库重画即可
-                    _render();
-                  },
-                );
-              }).toList(),
+                  }),
+              ],
             ),
           );
         },
@@ -259,7 +342,11 @@ class _FeedIcon extends StatelessWidget {
         color: colorScheme.surface,
         border: Border.all(color: colorScheme.surface, width: 2),
         boxShadow: [
-          BoxShadow(color: colorScheme.shadow.withAlpha(20), blurRadius: 4, offset: const Offset(0, 2)),
+          BoxShadow(
+            color: colorScheme.shadow.withAlpha(20),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
         ],
       ),
       child: ClipRRect(
