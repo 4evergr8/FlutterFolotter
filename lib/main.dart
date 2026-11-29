@@ -28,7 +28,7 @@ class MyApp extends StatelessWidget {
 
     return MaterialApp(
       scaffoldMessengerKey: scaffoldMessengerKey,
-      title: 'Folo',
+      title: 'Folotter',
       debugShowCheckedModeBanner: false,
       theme: brightness == Brightness.light ? theme.light() : theme.dark(),
       home: const BottomNavBar(),
