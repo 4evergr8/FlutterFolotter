@@ -1,9 +1,9 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:rssqlite/folo/models.dart';
-import 'package:rssqlite/folo/store.dart';
-import 'package:rssqlite/view/reader.dart';
-import 'package:rssqlite/widget.dart';
+import 'package:folotter/folo/models.dart';
+import 'package:folotter/folo/store.dart';
+import 'package:folotter/view/reader.dart';
+import 'package:folotter/widget.dart';
 
 /// 某个订阅下的条目列表。
 ///
