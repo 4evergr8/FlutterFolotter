@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:rssqlite/main.dart';
-import 'package:rssqlite/view/feed.dart';
-import 'package:rssqlite/view/settings.dart';
+import 'package:folotter/main.dart';
+import 'package:folotter/view/feed.dart';
+import 'package:folotter/view/settings.dart';
 
 class BottomNavBar extends StatefulWidget {
   const BottomNavBar({super.key});
