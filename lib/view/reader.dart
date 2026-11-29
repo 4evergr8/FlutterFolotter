@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
-import 'package:rssqlite/folo/models.dart';
-import 'package:rssqlite/folo/store.dart';
-import 'package:rssqlite/widget.dart';
+import 'package:folotter/folo/models.dart';
+import 'package:folotter/folo/store.dart';
+import 'package:folotter/widget.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// 阅读页。
