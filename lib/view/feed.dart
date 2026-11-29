@@ -1,10 +1,10 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
-import 'package:rssqlite/folo/models.dart';
-import 'package:rssqlite/folo/store.dart';
-import 'package:rssqlite/view/article.dart';
-import 'package:rssqlite/widget.dart';
+import 'package:folotter/folo/models.dart';
+import 'package:folotter/folo/store.dart';
+import 'package:folotter/view/article.dart';
+import 'package:folotter/widget.dart';
 
 /// 订阅列表。feedType: 0 = 未读, 1 = 所有, 2 = 星标。
 ///
