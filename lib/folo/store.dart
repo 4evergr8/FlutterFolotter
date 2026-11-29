@@ -47,7 +47,8 @@ class FoloStore {
 
     // insertOrReplace 会把没写的列重置成默认值，先把已有的刷新时间取出来保留
     final synced = {
-      for (final row in await _db.select(_db.subscriptions).get()) row.feedId: row.syncedAt,
+      for (final row in await _db.select(_db.subscriptions).get())
+        row.feedId: row.syncedAt,
     };
 
     await _db.batch((batch) {
@@ -74,7 +75,9 @@ class FoloStore {
     if (ids.isEmpty) {
       await _db.delete(_db.subscriptions).go();
     } else {
-      await (_db.delete(_db.subscriptions)..where((t) => t.feedId.isNotIn(ids))).go();
+      await (_db.delete(
+        _db.subscriptions,
+      )..where((t) => t.feedId.isNotIn(ids))).go();
     }
   }
 
@@ -108,12 +111,19 @@ class FoloStore {
 
   // ------------------------------------------------------------ 条目
 
-  Future<List<FoloEntry>> localEntries({String? feedId, required int feedType}) async {
+  Future<List<FoloEntry>> localEntries({
+    List<String>? feedIds,
+    required int feedType,
+  }) async {
     final query = _db.select(_db.entries);
-    if (feedId != null) query.where((t) => t.feedId.equals(feedId));
+    if (feedIds != null && feedIds.isNotEmpty) {
+      query.where((t) => t.feedId.isIn(feedIds));
+    }
     if (feedType == 0) query.where((t) => t.read.equals(false));
     if (feedType == 2) query.where((t) => t.starred.equals(true));
-    query.orderBy([(t) => OrderingTerm(expression: t.publishedAt, mode: OrderingMode.desc)]);
+    query.orderBy([
+      (t) => OrderingTerm(expression: t.publishedAt, mode: OrderingMode.desc),
+    ]);
 
     final rows = await query.get();
     return rows.map(_toEntry).toList();
@@ -121,20 +131,51 @@ class FoloStore {
 
   /// 刷新单个订阅：只拉最新一页，不翻页，也不删除本地旧条目。
   Future<void> refreshFeed(String feedId) async {
-    final list = await FoloApi.instance.entries(feedId: feedId, limit: refreshLimit, withContent: true);
-    await _upsertEntries(list);
-    await (_db.update(_db.subscriptions)..where((t) => t.feedId.equals(feedId))).write(
-      SubscriptionsCompanion(syncedAt: Value(DateTime.now().millisecondsSinceEpoch)),
+    final list = await FoloApi.instance.entries(
+      feedId: feedId,
+      limit: refreshLimit,
+      withContent: true,
     );
+    await _upsertEntries(list);
+    await (_db.update(
+      _db.subscriptions,
+    )..where((t) => t.feedId.equals(feedId))).write(
+      SubscriptionsCompanion(
+        syncedAt: Value(DateTime.now().millisecondsSinceEpoch),
+      ),
+    );
+  }
+
+  /// 刷新多个订阅：逐个拉取，单个失败不影响其余。
+  ///
+  /// 返回失败的订阅数；全部失败时把第一个错误抛出去，避免界面一片安静。
+  Future<int> refreshFeeds(List<String> feedIds) async {
+    var failed = 0;
+    Object? firstError;
+    for (final feedId in feedIds) {
+      try {
+        await refreshFeed(feedId);
+      } catch (e) {
+        failed++;
+        firstError ??= e;
+      }
+    }
+    if (firstError != null && failed == feedIds.length) throw firstError;
+    return failed;
   }
 
   /// 刷新全部订阅：最久没刷新过的排在前面，单个失败不影响其余。
   ///
   /// 返回失败的订阅数。
-  Future<int> refreshAllFeeds({void Function(int done, int total)? onProgress}) async {
-    final rows = await (_db.select(_db.subscriptions)
-          ..orderBy([(t) => OrderingTerm(expression: t.syncedAt, mode: OrderingMode.asc)]))
-        .get();
+  Future<int> refreshAllFeeds({
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final rows =
+        await (_db.select(_db.subscriptions)..orderBy([
+              (t) =>
+                  OrderingTerm(expression: t.syncedAt, mode: OrderingMode.asc),
+            ]))
+            .get();
 
     var failed = 0;
     for (var i = 0; i < rows.length; i++) {
@@ -165,7 +206,8 @@ class FoloStore {
             publishedAt: Value(entry.publishedAt.millisecondsSinceEpoch),
             mediaJson: Value(
               jsonEncode([
-                for (final media in entry.media) {'url': media.url, 'type': media.type},
+                for (final media in entry.media)
+                  {'url': media.url, 'type': media.type},
               ]),
             ),
             read: Value(entry.read),
@@ -229,7 +271,9 @@ class FoloStore {
 
   Future<void> _writeRead(List<String> ids, bool value) async {
     // 未读数是云端聚合出来的，本地只能按变化量增减，才能让订阅列表的角标保持正确
-    final rows = await (_db.select(_db.entries)..where((t) => t.id.isIn(ids))).get();
+    final rows = await (_db.select(
+      _db.entries,
+    )..where((t) => t.id.isIn(ids))).get();
     final delta = <String, int>{};
     for (final row in rows) {
       if (row.read == value) continue;
@@ -244,7 +288,10 @@ class FoloStore {
       if (item.key.isEmpty || item.value == 0) continue;
       await _db.customUpdate(
         'UPDATE subscriptions SET unread = MAX(0, unread + ?) WHERE feed_id = ?',
-        variables: [Variable.withInt(item.value), Variable.withString(item.key)],
+        variables: [
+          Variable.withInt(item.value),
+          Variable.withString(item.key),
+        ],
         updates: {_db.subscriptions},
       );
     }
@@ -285,7 +332,12 @@ class FoloStore {
         if (decoded is List) {
           for (final item in decoded) {
             if (item is Map) {
-              media.add(FoloMedia(url: '${item['url'] ?? ''}', type: '${item['type'] ?? ''}'));
+              media.add(
+                FoloMedia(
+                  url: '${item['url'] ?? ''}',
+                  type: '${item['type'] ?? ''}',
+                ),
+              );
             }
           }
         }
