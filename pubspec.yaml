@@ -1,4 +1,4 @@
-name: rssqlite
+name: folotter
 description: "基于 Folo 官方 API 的 RSS 客户端"
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
