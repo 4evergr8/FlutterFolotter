@@ -1,9 +1,9 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
-import 'package:rssqlite/database.dart';
-import 'package:rssqlite/folo/api.dart';
-import 'package:rssqlite/folo/models.dart';
+import 'package:folotter/database.dart';
+import 'package:folotter/folo/api.dart';
+import 'package:folotter/folo/models.dart';
 
 /// 本地缓存与云端同步的唯一入口。
 ///
