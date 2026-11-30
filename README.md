@@ -8,7 +8,6 @@
 
 <p align="center">
   基于Flutter框架的RSS阅读器<br>
-  支持导入导出OPML 导出SQlite3<br>
   <a href="https://github.com/4evergr8/rss/issues/new">🐞故障报告</a>
   ·
   <a href="https://github.com/4evergr8/rss/issues/new">🏹功能请求</a>
