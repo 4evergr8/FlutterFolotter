@@ -1,10 +1,14 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:folotter/folo/api.dart';
 import 'package:folotter/folo/models.dart';
 import 'package:folotter/folo/store.dart';
+import 'package:folotter/service/backup.dart';
+import 'package:folotter/widget.dart';
+import 'package:share_plus/share_plus.dart';
 
-/// 设置页：邮箱密码登录、session 刷新与账号信息。
+/// 设置页：邮箱密码登录、session 刷新、数据库导出导入与账号信息。
 ///
 /// 订阅的增删改全部由 Folo 云端负责，这里不提供任何订阅管理入口。
 class SettingsScreen extends StatefulWidget {
@@ -24,6 +28,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _loading = true;
   bool _saving = false;
   bool _refreshing = false;
+  bool _dbBusy = false;
   String? _error;
   String? _refreshError;
 
@@ -133,6 +138,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
+  /// 导出整个数据库文件（含账号与密码），交给系统分享面板另存。
+  Future<void> _exportDatabase() async {
+    if (_dbBusy) return;
+    _dbBusy = true;
+    final close = showSnackBarGlobal("load", "正在导出数据库...");
+    try {
+      final file = await exportDatabase();
+      close();
+      await SharePlus.instance.share(
+        ShareParams(files: [XFile(file.path, mimeType: 'application/x-sqlite3')]),
+      );
+    } catch (e) {
+      close();
+      showSnackBarGlobal("error", "$e");
+    } finally {
+      _dbBusy = false;
+    }
+  }
+
+  /// 用选中的 sqlite 文件覆盖本地数据库，不做任何结构检查。
+  Future<void> _importDatabase() async {
+    if (_dbBusy) return;
+    _dbBusy = true;
+    try {
+      final path = (await FilePicker.pickFile())?.path;
+      if (path == null) return;
+
+      final close = showSnackBarGlobal("load", "正在导入数据库...");
+      try {
+        await importDatabase(path);
+        close();
+        _user = FoloApi.instance.user;
+        _emailController.text = FoloApi.instance.email ?? '';
+        _passwordController.clear();
+        await _load();
+        showSnackBarGlobal("success", "数据库已导入");
+      } catch (e) {
+        close();
+        showSnackBarGlobal("error", "$e");
+      }
+    } finally {
+      _dbBusy = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -149,6 +199,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 8),
             _accountCard(theme, user),
           ],
+          const SizedBox(height: 8),
+          _databaseCard(theme),
           if (hasCredentials) ...[
             const SizedBox(height: 12),
             OutlinedButton.icon(
@@ -261,7 +313,64 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 10),
             Text(
-              '账号密码与 session token 均保存在本机，密码为明文存储，仅用于换取 session。',
+              '账号密码与 session token 明文保存在本机数据库，仅用于换取 session。',
+              style: TextStyle(fontSize: 11, color: theme.colorScheme.outline, height: 1.6),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _databaseCard(ThemeData theme) {
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      elevation: 1,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      color: theme.colorScheme.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.storage_outlined, size: 18, color: theme.colorScheme.primary),
+                const SizedBox(width: 8),
+                const Text('数据库', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: _exportDatabase,
+                    icon: const Icon(Icons.upload_file, size: 18),
+                    label: const Text('导出'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: _importDatabase,
+                    icon: const Icon(Icons.download, size: 18),
+                    label: const Text('导入'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '导出文件包含账号、密码与 session token 的明文；导入会直接用选中的文件覆盖本地数据库。',
               style: TextStyle(fontSize: 11, color: theme.colorScheme.outline, height: 1.6),
             ),
           ],
