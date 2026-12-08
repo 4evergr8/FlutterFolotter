@@ -28,7 +28,20 @@ class FoloStore {
 
   Future<List<FoloSubscription>> subscriptions() async {
     final rows = await _db.select(_db.subscriptions).get();
-    return rows.map(_toSubscription).toList();
+
+    // 三个角标数字都来自本地条目，一次聚合查出来
+    final counts = {
+      for (final row in await _db
+          .customSelect(
+            'SELECT feed_id, COUNT(*) AS total, SUM(starred) AS starred '
+            'FROM entries GROUP BY feed_id',
+            readsFrom: {_db.entries},
+          )
+          .get())
+        row.read<String>('feed_id'): row,
+    };
+
+    return rows.map((row) => _toSubscription(row, counts[row.feedId])).toList();
   }
 
   Future<void>? _syncingSubscriptions;
@@ -257,6 +270,7 @@ class FoloStore {
     }
   }
 
+  /// 星标即已读：星标成功后顺带把这几条标为已读，同样先同步云端再改本地。
   Future<void> star(Map<String, int> viewByEntryId) async {
     if (viewByEntryId.isEmpty) return;
     final succeeded = <String>[];
@@ -266,7 +280,10 @@ class FoloStore {
         succeeded.add(item.key);
       }
     } finally {
-      if (succeeded.isNotEmpty) await _writeStarred(succeeded, true);
+      if (succeeded.isNotEmpty) {
+        await _writeStarred(succeeded, true);
+        await markRead(succeeded);
+      }
     }
   }
 
@@ -298,13 +315,15 @@ class FoloStore {
 
   // ------------------------------------------------------------ 映射
 
-  FoloSubscription _toSubscription(Subscription row) {
+  FoloSubscription _toSubscription(Subscription row, QueryRow? count) {
     return FoloSubscription(
       feedId: row.feedId,
       title: row.title,
       category: row.category,
       view: row.view,
       unread: row.unread,
+      total: count?.read<int>('total') ?? 0,
+      starred: count?.read<int>('starred') ?? 0,
       feed: FoloFeed(
         id: row.feedId,
         title: row.title,
