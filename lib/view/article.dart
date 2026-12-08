@@ -63,8 +63,6 @@ class _EntryListScreenState extends State<EntryListScreen> {
     try {
       final store = FoloStore.instance;
       final failed = await store.refreshFeeds(widget.feedIds);
-      // 新条目可能带来未读变化，顺手把角标数字对齐云端
-      await store.syncUnreadCounts();
       await _render();
       if (failed > 0 && mounted) {
         showSnackBarGlobal("error", "$failed 个订阅更新失败");
