@@ -258,6 +258,13 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 ),
                 if (!collapsed)
                   ...feedsInGroup.map((item) {
+                    // 角标跟随当前页签：未读页显示未读数，所有页显示总数，星标页显示星标数
+                    final count = widget.feedType == 0
+                        ? item.unread
+                        : widget.feedType == 2
+                        ? item.starred
+                        : item.total;
+
                     return ListTile(
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 16,
@@ -282,17 +289,17 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: item.unread > 0
+                          color: count > 0
                               ? Theme.of(context).colorScheme.primaryContainer
                               : Colors.transparent,
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          '${item.unread}',
+                          '$count',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
-                            color: item.unread > 0
+                            color: count > 0
                                 ? Theme.of(
                                     context,
                                   ).colorScheme.onPrimaryContainer
