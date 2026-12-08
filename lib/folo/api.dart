@@ -1,7 +1,8 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:folotter/database.dart';
 
 import 'models.dart';
 
@@ -11,10 +12,6 @@ import 'models.dart';
 /// `apps/cli/src/browser-login.ts`：所有请求同时带 Bearer 与 better-auth Cookie。
 class FoloApi {
   static const String baseUrl = 'https://api.folo.is';
-  static const String _tokenKey = 'folo_token';
-  static const String _userKey = 'folo_user';
-  static const String _emailKey = 'folo_email';
-  static const String _passwordKey = 'folo_password';
 
   static final FoloApi instance = FoloApi._();
 
@@ -50,7 +47,8 @@ class FoloApi {
 
   // ---------------------------------------------------------------- 登录
 
-  /// 邮箱密码登录。服务端通过 `Set-Cookie` 下发 session token，落库的只有它。
+  /// 邮箱密码登录。服务端通过 `Set-Cookie` 下发 session token，
+  /// 账号、密码与 token 一起明文写进数据库。
   Future<FoloUser> signIn(String email, String password) async {
     try {
       final resp = await _dio.post(
@@ -102,15 +100,13 @@ class FoloApi {
     return status == null ? '${e.message}' : 'HTTP $status: ${e.message}';
   }
 
-  /// 只从本地读取账号密码、session token 与账号信息，不发任何请求。
+  /// 只从本地数据库读取账号密码、session token 与账号信息，不发任何请求。
   Future<void> loadCredentials() async {
-    final prefs = await SharedPreferences.getInstance();
-    _email = prefs.getString(_emailKey);
-    _password = prefs.getString(_passwordKey);
-    final saved = prefs.getString(_tokenKey);
-    if (saved != null && saved.isNotEmpty) _token = saved;
-    final cached = prefs.getString(_userKey);
-    if (cached != null) _user = _decodeUser(cached);
+    final row = await (db.select(db.credentials)..where((t) => t.id.equals(1))).getSingleOrNull();
+    _email = _emptyToNull(row?.email);
+    _password = _emptyToNull(row?.password);
+    _token = _emptyToNull(row?.token);
+    _user = row == null ? null : _decodeUser(row.user);
   }
 
   Future<void> signOut() async {
@@ -118,22 +114,25 @@ class FoloApi {
     _email = null;
     _password = null;
     _user = null;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_tokenKey);
-    await prefs.remove(_userKey);
-    await prefs.remove(_emailKey);
-    await prefs.remove(_passwordKey);
+    await db.delete(db.credentials).go();
   }
 
+  /// 账号、密码、session token 与账号信息全部明文写进数据库，随导出一起带走。
   Future<void> _persist(String token, FoloUser user) async {
     _token = token;
     _user = user;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_tokenKey, token);
-    await prefs.setString(_userKey, jsonEncode(user.toJson()));
-    if (_email != null) await prefs.setString(_emailKey, _email!);
-    if (_password != null) await prefs.setString(_passwordKey, _password!);
+    await db.into(db.credentials).insertOnConflictUpdate(
+      CredentialsCompanion(
+        id: const Value(1),
+        email: Value(_email ?? ''),
+        password: Value(_password ?? ''),
+        token: Value(token),
+        user: Value(jsonEncode(user.toJson())),
+      ),
+    );
   }
+
+  String? _emptyToNull(String? value) => value == null || value.isEmpty ? null : value;
 
   FoloUser? _decodeUser(String raw) {
     try {
@@ -219,19 +218,6 @@ class FoloApi {
         .toList();
   }
 
-  /// feedId -> 未读数
-  Future<Map<String, int>> unreadCounts() async {
-    final data = await _request('GET', '/reads');
-    if (data is! Map) return {};
-    return data.map((key, value) => MapEntry('$key', value is int ? value : 0));
-  }
-
-  Future<int> totalUnread() async {
-    final data = await _request('GET', '/reads/total-count');
-    if (data is Map && data['count'] is int) return data['count'] as int;
-    return 0;
-  }
-
   Future<void> subscribe(String url) async {
     await _request('POST', '/subscriptions', data: {'url': url, 'view': 0});
   }
@@ -245,7 +231,7 @@ class FoloApi {
   /// 拉取某个订阅最新的一页条目。
   ///
   /// 服务端单次最多返回 100 条（超过会被静默截断到 100），因此 [limit] 写死 100。
-  /// 不做任何过滤：已读与星标状态都在响应里，由本地库按状态筛。
+  /// 响应里的已读与星标状态不使用，本地条目一律按未读、未星标落库。
   Future<List<FoloEntry>> entries({required String feedId, int limit = 100, bool withContent = true}) async {
     final data = await _request(
       'POST',
