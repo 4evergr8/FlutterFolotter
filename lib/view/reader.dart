@@ -82,7 +82,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
       }
       close();
       if (!mounted) return;
-      setState(() => entry.starred = next);
+      setState(() {
+        entry.starred = next;
+        // 星标即已读
+        if (next) entry.read = true;
+      });
     } catch (e) {
       close();
       if (!mounted) return;
