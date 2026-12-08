@@ -3,7 +3,7 @@ import 'package:drift_flutter/drift_flutter.dart';
 
 part 'database.g.dart';
 
-/// 订阅缓存。unread 直接来自云端 /reads，不本地推算。
+/// 订阅缓存。unread 由本地条目统计得出，不使用云端聚合值。
 class Subscriptions extends Table {
   TextColumn get feedId => text()();
   TextColumn get title => text().withDefault(const Constant(''))();
@@ -23,8 +23,8 @@ class Subscriptions extends Table {
 
 /// 条目缓存。
 ///
-/// [read] 与 [starred] 是云端状态的镜像：只有云端调用成功后才允许改写，
-/// 因此本地永远落后于云端而不会超前，避免出现"本地已读、云端未读"的错位。
+/// [read] 与 [starred] 只由本地操作改写，并从本地单向同步到云端；
+/// 拉取条目时不再读取云端的这两个字段。
 class Entries extends Table {
   TextColumn get id => text()();
   TextColumn get feedId => text().withDefault(const Constant(''))();
@@ -47,10 +47,35 @@ class Entries extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-@DriftDatabase(tables: [Subscriptions, Entries])
+/// 账号凭据。账号、密码与 session token 全部明文保存，随数据库一起导出。
+class Credentials extends Table {
+  IntColumn get id => integer().withDefault(const Constant(1))();
+  TextColumn get email => text().withDefault(const Constant(''))();
+  TextColumn get password => text().withDefault(const Constant(''))();
+  TextColumn get token => text().withDefault(const Constant(''))();
+  TextColumn get user => text().withDefault(const Constant(''))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+@DriftDatabase(tables: [Subscriptions, Entries, Credentials])
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(driftDatabase(name: 'app_database'));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    onCreate: (m) => m.createAll(),
+    onUpgrade: (m, from, to) => m.createAll(),
+  );
 }
+
+AppDatabase _db = AppDatabase();
+
+/// 全应用共用的数据库连接。导入数据库后会被替换成新连接。
+AppDatabase get db => _db;
+
+void reopenDatabase() => _db = AppDatabase();
