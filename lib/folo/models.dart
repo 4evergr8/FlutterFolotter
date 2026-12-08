@@ -60,8 +60,10 @@ class FoloSubscription {
   final int view;
   final FoloFeed feed;
 
-  /// 未读数由 /reads 单独返回，不包含在订阅列表里
+  /// 未读数、条目总数与星标数都按本地条目统计，只用于列表角标
   int unread;
+  int total;
+  int starred;
 
   FoloSubscription({
     required this.feedId,
@@ -70,6 +72,8 @@ class FoloSubscription {
     required this.view,
     required this.feed,
     this.unread = 0,
+    this.total = 0,
+    this.starred = 0,
   });
 
   factory FoloSubscription.fromJson(Map<String, dynamic> json) {
