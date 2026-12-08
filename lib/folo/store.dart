@@ -10,8 +10,10 @@ import 'package:folotter/folo/models.dart';
 /// 同步规则：
 /// - 读：界面只从本地库取数据。云端只在「主动更新」时写入本地库，
 ///   因此打开页面不需要等网络。
-/// - 写：[read] / [starred] 只在云端调用成功之后才落库，失败时本地保持原样，
-///   因此本地状态只会落后于云端，不会出现"本地已读、云端未读"的错位。
+/// - 条目状态：云端的已读/星标不写回本地，拉下来的条目一律未读、未星标；
+///   本地的已读/星标改动则单向同步到云端。
+/// - 写：[read] / [starred] 只在云端调用成功之后才改写本地，失败时保持原样。
+/// - 云端已删除的订阅，连同它的条目一起从本地删除。
 class FoloStore {
   static final FoloStore instance = FoloStore._();
 
@@ -20,7 +22,7 @@ class FoloStore {
   /// 单次请求的条数上限，服务端超过 100 会静默截断
   static const int refreshLimit = 100;
 
-  final AppDatabase _db = AppDatabase();
+  AppDatabase get _db => db;
 
   // ------------------------------------------------------------ 订阅
 
@@ -31,7 +33,7 @@ class FoloStore {
 
   Future<void>? _syncingSubscriptions;
 
-  /// 拉取订阅与未读数并覆盖本地，同时清理云端已不存在的订阅。
+  /// 拉取订阅并覆盖本地，同时清理云端已不存在的订阅与其条目。
   ///
   /// 并发调用复用同一个请求：三个列表页可能同时触发首次同步。
   Future<void> syncSubscriptions() {
@@ -41,9 +43,7 @@ class FoloStore {
   }
 
   Future<void> _pullSubscriptions() async {
-    final api = FoloApi.instance;
-    final remote = await api.subscriptions();
-    final counts = await api.unreadCounts();
+    final remote = await FoloApi.instance.subscriptions();
 
     // insertOrReplace 会把没写的列重置成默认值，先把已有的刷新时间取出来保留
     final synced = {
@@ -63,7 +63,6 @@ class FoloStore {
             feedUrl: Value(item.feed.url),
             siteUrl: Value(item.feed.siteUrl),
             image: Value(item.feed.image),
-            unread: Value(counts[item.feedId] ?? 0),
             syncedAt: Value(synced[item.feedId] ?? 0),
           ),
           mode: InsertMode.insertOrReplace,
@@ -71,14 +70,21 @@ class FoloStore {
       }
     });
 
+    // 云端已删除的订阅，连它的条目一起清掉
     final ids = remote.map((item) => item.feedId).toList();
     if (ids.isEmpty) {
       await _db.delete(_db.subscriptions).go();
+      await _db.delete(_db.entries).go();
     } else {
       await (_db.delete(
         _db.subscriptions,
       )..where((t) => t.feedId.isNotIn(ids))).go();
+      await (_db.delete(
+        _db.entries,
+      )..where((t) => t.feedId.isNotIn(ids))).go();
     }
+
+    await _recountUnread();
   }
 
   Future<int> totalUnread() async {
@@ -86,19 +92,13 @@ class FoloStore {
     return rows.fold<int>(0, (sum, row) => sum + row.unread);
   }
 
-  /// 只刷新未读数。云端聚合值里没有 0 未读的订阅，所以要按本地订阅逐个覆盖。
-  Future<void> syncUnreadCounts() async {
-    final counts = await FoloApi.instance.unreadCounts();
-    final rows = await _db.select(_db.subscriptions).get();
-    await _db.batch((batch) {
-      for (final row in rows) {
-        batch.update(
-          _db.subscriptions,
-          SubscriptionsCompanion(unread: Value(counts[row.feedId] ?? 0)),
-          where: (t) => t.feedId.equals(row.feedId),
-        );
-      }
-    });
+  /// 未读数完全按本地条目统计，不再使用云端 /reads 的聚合值。
+  Future<void> _recountUnread() async {
+    await _db.customUpdate(
+      'UPDATE subscriptions SET unread = (SELECT COUNT(*) FROM entries e '
+      'WHERE e.feed_id = subscriptions.feed_id AND e.read = 0)',
+      updates: {_db.subscriptions},
+    );
   }
 
   /// 有星标条目的订阅 id
@@ -129,7 +129,8 @@ class FoloStore {
     return rows.map(_toEntry).toList();
   }
 
-  /// 刷新单个订阅：只拉最新一页，不翻页，也不删除本地旧条目。
+  /// 刷新单个订阅：只拉最新一页 100 条，不翻页，也不删除本地旧条目。
+  /// 云端涨到 101 条时，被挤出这一页的那条仍然留在本地。
   Future<void> refreshFeed(String feedId) async {
     final list = await FoloApi.instance.entries(
       feedId: feedId,
@@ -191,8 +192,19 @@ class FoloStore {
 
   Future<void> _upsertEntries(List<FoloEntry> list) async {
     if (list.isEmpty) return;
+
+    // 云端的已读/星标不再写回本地：已有条目保持本地状态，新条目一律未读、未星标
+    final existing = {
+      for (final row
+          in await (_db.select(_db.entries)
+                ..where((t) => t.id.isIn(list.map((e) => e.id).toList())))
+              .get())
+        row.id: row,
+    };
+
     await _db.batch((batch) {
       for (final entry in list) {
+        final old = existing[entry.id];
         batch.insert(
           _db.entries,
           EntriesCompanion.insert(
@@ -210,14 +222,16 @@ class FoloStore {
                   {'url': media.url, 'type': media.type},
               ]),
             ),
-            read: Value(entry.read),
-            starred: Value(entry.starred),
+            read: Value(old?.read ?? false),
+            starred: Value(old?.starred ?? false),
             view: Value(entry.view),
           ),
           mode: InsertMode.insertOrReplace,
         );
       }
     });
+
+    await _recountUnread();
   }
 
   // ------------------------------------------------------------ 批量状态变更
@@ -270,31 +284,10 @@ class FoloStore {
   }
 
   Future<void> _writeRead(List<String> ids, bool value) async {
-    // 未读数是云端聚合出来的，本地只能按变化量增减，才能让订阅列表的角标保持正确
-    final rows = await (_db.select(
-      _db.entries,
-    )..where((t) => t.id.isIn(ids))).get();
-    final delta = <String, int>{};
-    for (final row in rows) {
-      if (row.read == value) continue;
-      delta[row.feedId] = (delta[row.feedId] ?? 0) + (value ? -1 : 1);
-    }
-
     await (_db.update(_db.entries)..where((t) => t.id.isIn(ids))).write(
       EntriesCompanion(read: Value(value)),
     );
-
-    for (final item in delta.entries) {
-      if (item.key.isEmpty || item.value == 0) continue;
-      await _db.customUpdate(
-        'UPDATE subscriptions SET unread = MAX(0, unread + ?) WHERE feed_id = ?',
-        variables: [
-          Variable.withInt(item.value),
-          Variable.withString(item.key),
-        ],
-        updates: {_db.subscriptions},
-      );
-    }
+    await _recountUnread();
   }
 
   Future<void> _writeStarred(List<String> ids, bool value) async {
