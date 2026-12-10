@@ -147,6 +147,18 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     );
   }
 
+  /// 角标跟随当前页签：未读页显示未读数，所有页显示总数，星标页显示星标数
+  int _countFor(FoloSubscription item) {
+    switch (widget.feedType) {
+      case 0:
+        return item.unread;
+      case 2:
+        return item.starred;
+      default:
+        return item.total;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -191,6 +203,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           final categoryName = _grouped.keys.elementAt(groupIndex);
           final feedsInGroup = _grouped[categoryName] ?? [];
           final collapsed = _collapsed.contains(categoryName);
+          final groupCount = feedsInGroup.fold<int>(
+            0,
+            (sum, item) => sum + _countFor(item),
+          );
 
           return Card(
             margin: const EdgeInsets.symmetric(vertical: 6),
@@ -228,7 +244,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Text(
-                            '${feedsInGroup.length}',
+                            '$groupCount',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.bold,
@@ -258,12 +274,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 ),
                 if (!collapsed)
                   ...feedsInGroup.map((item) {
-                    // 角标跟随当前页签：未读页显示未读数，所有页显示总数，星标页显示星标数
-                    final count = widget.feedType == 0
-                        ? item.unread
-                        : widget.feedType == 2
-                        ? item.starred
-                        : item.total;
+                    final count = _countFor(item);
 
                     return ListTile(
                       contentPadding: const EdgeInsets.symmetric(
